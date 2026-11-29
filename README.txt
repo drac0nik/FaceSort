@@ -153,6 +153,17 @@ Import limit (toolbar)
   ready for the next batch. With a limit set, FaceSort doesn't import anything by
   itself when it starts.
 
+1.65.0
+- Possibly the same person: each pair has a Closer look button. It opens both people side by side,
+  big: their clearest faces (click a small one to see it big), the whole photos with F (or a click on
+  the picture, face outlined), and Merge… / Not the same right there.
+- A Discard button on the left rail, above Help: opens ~To Be Discarded. A red bubble on it shows how
+  many files are waiting (hidden when there are none).
+- Check for updates is now a small icon in the top right. When an update is out it grows to the left
+  into a green "Update to x.y.z".
+- FaceSort checks for updates every time it starts, and again every hour while it's open. Settings >
+  General > Updates turns the automatic checks off (the button still checks when you click it).
+
 1.64.1
 - Fixed: the main button of pop-ups (e.g. "Download and install" in Update available) had its first
   and last letters cut off. The button turned its text bold after its width had already been

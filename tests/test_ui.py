@@ -398,7 +398,7 @@ def test_update_button_appears_when_a_newer_version_is_out(window, qapp, monkeyp
     monkeypatch.setattr(updater, "check_job", lambda conn, settings, progress=None, cancelled=None: None)
     w._update_info = None
     w.update_clicked()
-    assert w.update_btn.text() == "Checking…" and not w.update_btn.isEnabled()
+    assert "Checking" in w.update_btn.toolTip() and not w.update_btn.isEnabled()
     end = _t.time() + 10
     while _t.time() < end and not w.update_btn.isEnabled():
         pump(qapp, 0.1)

@@ -356,6 +356,44 @@ class MainWindow(DataMixin, ListsMixin, GalleryMixin, ActionsMixin, FoldersMixin
         self.omni.raise_()
         self.omni.show()
 
+    def open_discarded(self):
+        """The rail's Discard button: Smart groups > ~To Be Discarded."""
+        self.side_tabs.setCurrentIndex(3)
+        for tr in getattr(self, "trees", ()):
+            tr.blockSignals(True)
+            tr.clearSelection()
+            tr.blockSignals(False)
+        self.show_view(("discarded", None))
+
+    def update_discard_badge(self, spec=None):
+        """The bubble on the rail's Discard button: how many files are in ~To Be Discarded (none: hidden)."""
+        import re
+        spec = spec or getattr(self, "_last_spec", None)
+        n = 0
+        if spec:
+            stack = list(spec[3]) if len(spec) > 3 else []
+            while stack:
+                r = stack.pop()
+                if getattr(r, "txt", "").startswith("~To Be Discarded"):
+                    m = re.search(r"([\d,]+)\s*$", r.txt)
+                    n = int(m.group(1).replace(",", "")) if m else 0
+                    break
+                stack.extend(getattr(r, "kids", []))
+        pill = getattr(self, "discard_pill", None)
+        if pill is None:
+            return n
+        if not n:
+            pill.hide()
+            return n
+        pill.setText(f"{n:,}" if n < 1000 else f"{n // 1000}k" if n < 100000 else "99k+")
+        pill.adjustSize()
+        w = max(18, pill.sizeHint().width())
+        pill.setFixedSize(w, 18)
+        pill.move(self.discard_btn.width() - w - 2, 2)
+        pill.raise_()
+        pill.show()
+        return n
+
     def help_menu(self, parent):
         mh = QMenu(parent)
         mh.addAction(self.a_help)
@@ -691,6 +729,17 @@ class MainWindow(DataMixin, ListsMixin, GalleryMixin, ActionsMixin, FoldersMixin
         hb.clicked.connect(self.show_history)
         rl.addWidget(hb)
         self.settings_btn = rail_button("Settings", self.a_settings.icon(), "Settings", self.a_settings.trigger)
+        # (1.65) ~To Be Discarded, one click away, with how many files are waiting in a bubble
+        self.discard_btn = rail_button("Discard", std_icon(QStyle.SP_TrashIcon),
+                                       "~To Be Discarded: the files waiting to go to the Recycle Bin",
+                                       self.open_discarded)
+        self.discard_pill = QLabel(self.discard_btn)
+        self.discard_pill.setObjectName("railpill")
+        self.discard_pill.setStyleSheet("background: #E5534B; color: #FFFFFF; border-radius: 9px; padding: 0 5px; "
+                                        "font-size: 7.5pt; font-weight: 600;")
+        self.discard_pill.setAlignment(Qt.AlignCenter)
+        self.discard_pill.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.discard_pill.hide()
         self.help_btn = rail_button("Help", std_icon(QStyle.SP_DialogHelpButton), "Help, the keyboard keys, updates")
         self.help_btn.setMenu(self.help_menu(self.help_btn))
         self.help_btn.setPopupMode(QToolButton.InstantPopup)

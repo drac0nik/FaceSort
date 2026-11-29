@@ -13,7 +13,7 @@ import jobfuncs
 import face_attrs
 import updater
 import store
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QDialog, QMessageBox
 from ui_common import (APP_VERSION, bodies_job, clarity_job, log, log_path, open_file, regroup_job, remember_job,
                        scan_and_group, stats_job, Worker, bg_job, ProcessWorker)
@@ -63,9 +63,12 @@ class JobsMixin:
             log(traceback.format_exc())
 
     # ------------------------------------------------------------------ updates
-    def start_update_check(self, force=False):
-        """Ask GitHub (in the background, at most once a day) whether a newer FaceSort is out."""
-        if not (force or updater.due(self.settings)):
+    def start_update_check(self, force=False, startup=False):
+        """Ask GitHub (in the background) whether a newer FaceSort is out: at start-up and hourly
+        (updater.due), or now (force - the button)."""
+        if getattr(self, "_closing", False):
+            return
+        if not (force or updater.due(self.settings, startup)):
             return
         w = getattr(self, "update_worker", None)
         if w and w.isRunning():
@@ -88,12 +91,14 @@ class JobsMixin:
         self.update_worker.ok.connect(done)
         self.update_worker.failed.connect(failed)
         if force:
-            self.update_btn.setText("Checking…")
+            self.update_btn.setToolTip("Checking for updates…")
             self.update_btn.setEnabled(False)
+            self.statusBar().showMessage("Checking for updates…", 8000)
         self.update_worker.start()
 
     def show_update_state(self, info):
-        """The toolbar button: "Check for updates", or a green "Update to x.y.z" once one is out."""
+        """(1.65) The toolbar button: a small icon while there's nothing new; once an update is out it
+        grows to the left into a green "Update to x.y.z"."""
         b = self.update_btn
         b.setEnabled(True)
         if info:
@@ -101,12 +106,35 @@ class JobsMixin:
             b.setStyleSheet("QToolButton { color: #22c55e; font-weight: bold; }")
             b.setToolTip(f"FaceSort {info['version']} is out (you have {APP_VERSION}) - click to see what's new "
                          "and install it")
+            if b.toolButtonStyle() != Qt.ToolButtonTextBesideIcon:
+                b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+                self.grow_update_button()
         else:
             b.setText("Check for updates")
             b.setStyleSheet("")
-            b.setToolTip(f"You have FaceSort {APP_VERSION}. Click to ask GitHub whether a newer version is out "
-                         "(FaceSort also checks by itself once a day).")
+            b.setToolButtonStyle(Qt.ToolButtonIconOnly)
+            b.setMaximumWidth(16777215)
+            every = "when FaceSort starts and every hour" if self.settings.get("check_updates", True) else \
+                "only when you click (automatic checks are off in Settings)"
+            b.setToolTip(f"Check for updates\nYou have FaceSort {APP_VERSION}. FaceSort asks GitHub {every}.")
         self.a_update.setVisible(bool(info) or bool(updater.repo(self.settings)))
+        QTimer.singleShot(0, self.place_omni)
+
+    def grow_update_button(self):
+        """Widen the button from its icon to its full text (it grows leftwards - the bar is right-aligned)."""
+        from PySide6.QtCore import QEasingCurve, QPropertyAnimation
+        b = self.update_btn
+        start = max(24, b.width() if b.isVisible() else b.iconSize().width() + 16)
+        end = b.sizeHint().width()
+        an = QPropertyAnimation(b, b"maximumWidth", self)
+        an.setDuration(350)
+        an.setStartValue(start)
+        an.setEndValue(end)
+        an.setEasingCurve(QEasingCurve.OutCubic)
+        an.valueChanged.connect(lambda _v: self.place_omni())
+        an.finished.connect(lambda: (b.setMaximumWidth(16777215), self.place_omni()))
+        self._grow_anim = an
+        an.start()
 
     def update_clicked(self):
         if getattr(self, "_update_info", None):

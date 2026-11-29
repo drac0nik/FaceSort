@@ -397,6 +397,8 @@ class ListsMixin:
         if spec is None:
             spec = treespec.build(c, self.tree_ctx())
         self._last_spec = spec
+        if hasattr(self, "update_discard_badge"):
+            self.update_discard_badge(spec)
         for t in self.trees:
             t.blockSignals(True)
         scrolls = [t.verticalScrollBar().value() for t in self.trees]

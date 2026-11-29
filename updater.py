@@ -19,7 +19,7 @@ import urllib.request
 # The GitHub project the releases come from ("owner/repo"). Empty = update checks are off.
 UPDATE_REPO = "drac0nik/FaceSort"
 
-CHECK_EVERY = 24 * 3600
+CHECK_EVERY = 55 * 60          # (1.65) hourly while FaceSort is open (a little slack for the timer)
 API = "https://api.github.com/repos/{repo}/releases/latest"
 INSTALLER_RE = re.compile(r"^FaceSort-Setup-(\d+\.\d+\.\d+)\.exe$", re.I)
 UA = {"User-Agent": "FaceSort-updater", "Accept": "application/vnd.github+json"}
@@ -82,11 +82,14 @@ def latest(settings=None, timeout=20):
             "name": inst["name"]}
 
 
-def due(settings):
+def due(settings, startup=False):
+    """Time to ask GitHub? (1.65) Every time FaceSort starts (startup=True), then once an hour - unless
+    Settings > Updates is turned off."""
     if os.environ.get("FACESORT_NO_UPDATE_CHECK"):          # (the test suite never asks the internet)
         return False
-    return bool(repo(settings)) and settings.get("check_updates", True) and \
-        time.time() - float(settings.get("update_checked", 0) or 0) >= CHECK_EVERY
+    if not (repo(settings) and settings.get("check_updates", True)):
+        return False
+    return startup or time.time() - float(settings.get("update_checked", 0) or 0) >= CHECK_EVERY
 
 
 def check_job(conn, settings, progress=lambda d, t, m: None, cancelled=lambda: False):

@@ -144,8 +144,8 @@ class SettingsDialog(QDialog):
 
         import updater
         heading("Updates", lay)
-        self.cb_updates = QCheckBox("Check for new versions (asks GitHub once a day - nothing about you or your "
-                                    "photos is sent)")
+        self.cb_updates = QCheckBox("Check for new versions every time FaceSort starts, and every hour while it's "
+                                    "open (asks GitHub - nothing about you or your photos is sent)")
         self.cb_updates.setChecked(bool(self.s.get("check_updates", True)))
         lay.addWidget(self.cb_updates)
         ur = QHBoxLayout()

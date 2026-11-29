@@ -64,7 +64,10 @@ def test_check_is_due_once_a_day(monkeypatch):
     monkeypatch.setattr(updater, "UPDATE_REPO", "")
     assert not updater.due({})                                  # no project
     assert updater.due({"update_repo": "x/y"})
-    assert not updater.due({"update_repo": "x/y", "update_checked": time.time() - 3600})
+    assert not updater.due({"update_repo": "x/y", "update_checked": time.time() - 600})
+    assert updater.due({"update_repo": "x/y", "update_checked": time.time() - 3600})       # (1.65) hourly
+    assert updater.due({"update_repo": "x/y", "update_checked": time.time() - 60}, startup=True)  # every start
+    assert not updater.due({"update_repo": "x/y", "check_updates": False}, startup=True)
     assert not updater.due({"update_repo": "x/y", "check_updates": False})
 
 

@@ -331,6 +331,10 @@ class PairsPage(QScrollArea):
         btns.addWidget(m)
         btns.addWidget(ns)
         mid.addLayout(btns)
+        look = QPushButton("Closer look")             # (1.65) both people big, side by side
+        look.setToolTip("Open larger copies of both people's photos side by side to compare")
+        look.clicked.connect(lambda: __import__("closer_look").open_closer_look(self.win, a, b, why))
+        mid.addWidget(look)
         wrap = QWidget()
         wrap.setLayout(mid)
         wrap.setFixedWidth(250)

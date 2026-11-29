@@ -84,12 +84,19 @@ class EngineMixin:
         # only when nothing else is working: database statistics, copies, things in the wrong
         # place, then search-by-description indexing
         self._bg_queue = [self.start_stats, self.start_clarity, self.start_copies_check, self.start_misplaced,
-                          self.start_clip_index, self.start_bodies, self.offer_folder_cleanup, self.start_update_check,
+                          self.start_clip_index, self.start_bodies, self.offer_folder_cleanup,
                           self.offer_dark_look, self.offer_face_details, self.start_face_details,
                           self.start_sex_learning, self.offer_content, self.start_content, self.offer_pose,
                           self.start_pose]
         self._bg_timer = QTimer(self)
         self._bg_timer.timeout.connect(self.bg_tick)
+        # (1.65) updates: asked every time FaceSort starts (a few seconds in, not waiting for the other
+        # startup checks), then once an hour while it's open - Settings > Updates turns both off
+        QTimer.singleShot(4000, lambda: self.start_update_check(startup=True))
+        self._update_timer = QTimer(self)
+        self._update_timer.setInterval(3600 * 1000)
+        self._update_timer.timeout.connect(self.start_update_check)
+        self._update_timer.start()
         QTimer.singleShot(2500, lambda: None if getattr(self, "_closing", False) else self._bg_timer.start(1200))
         # videos older versions couldn't read are tried again (FFmpeg can read many of them now)
         if not s.get("video_retry_ffmpeg"):
