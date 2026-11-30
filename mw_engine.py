@@ -263,6 +263,9 @@ class EngineMixin:
         elif self.view[0] == "group":
             store.ungroup(self.conn, ids)
             self.quick_change(regroup=False, drop=ids)
+        elif self.view[0] == "recheck" and ids:        # (1.66) Check again: not who they're named as
+            store.reject(self.conn, ids)
+            self.quick_change(drop=ids)
         elif self.view[0] == "multi" and ids:
             kinds = {k[0] for k in self.view[1]}
             if kinds <= {"person", "later_person"}:

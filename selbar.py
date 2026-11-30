@@ -5,7 +5,8 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QToolButton
 
 # (label, key, method, the views it's for (None: any with faces))
 FACE_ACTIONS = [("Confirm", "C", "act_confirm", ("person", "tattoos", "shoot")),
-                ("Not this person", "R", "act_remove", ("person",)),
+                ("Looks right", "C", "act_confirm", ("recheck",)),
+                ("Not this person", "R", "act_remove", ("person", "recheck")),
                 ("Not in this group", "R", "act_remove", ("group",)),
                 ("Not a face", "N", "act_notface", None),
                 ("Ignore", "I", "act_ignore", None)]

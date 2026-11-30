@@ -98,5 +98,5 @@ class CloserLook(QDialog):
 
 def open_closer_look(win, a, b, why):
     dlg = CloserLook(win, a, b, why)
+    dlg.setAttribute(Qt.WA_DeleteOnClose)      # (gone when closed - nothing left behind to redraw)
     dlg.exec()
-    return dlg

@@ -318,7 +318,7 @@ class ListsMixin:
         kind, ident = (tuple(self.view) + (None, None))[:2] if self.view else (None, None)
         c = self.conn
         try:
-            if kind in ("search", "smart_preview"):
+            if kind in ("search", "smart_preview", "recheck"):    # (1.66 recheck: Check again's list)
                 return True
             if kind == "album":
                 return bool(c.execute("SELECT 1 FROM albums WHERE id=?", (ident,)).fetchone())

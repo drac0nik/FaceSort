@@ -144,6 +144,9 @@ class FoldersMixin:
         if tp and self.view[0] in ("person", "tattoos"):
             store.confirm_tattoo_matches(self.conn, tp, self.view[1] if self.view[0] == "person" else None)
         ids = self.sel_faces()
+        if ids and self.view[0] == "recheck":         # (1.66) Check again: C = looks right
+            self.act_recheck_ok()
+            return
         multi_people = self.view[0] == "multi" and {k[0] for k in self.view[1]} <= {"person", "later_person"}
         if ids and (self.view[0] in ("person", "later_person") or multi_people):
             store.confirm(self.conn, ids)

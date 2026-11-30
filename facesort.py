@@ -35,10 +35,12 @@ from mw_settings import SettingsMixin
 from mw_jobs import JobsMixin
 from mw_files import FilesMixin
 from mw_web import WebMixin
+from mw_recheck import RecheckMixin
 
 
 class MainWindow(DataMixin, ListsMixin, GalleryMixin, ActionsMixin, FoldersMixin,
-                 EngineMixin, AlbumsMixin, VaultsMixin, SettingsMixin, JobsMixin, FilesMixin, WebMixin, QMainWindow):
+                 EngineMixin, AlbumsMixin, VaultsMixin, SettingsMixin, JobsMixin, FilesMixin, WebMixin, RecheckMixin,
+                 QMainWindow):
     """The main window. Its methods are spread over the mixins (mw_*.py) by topic;
     this file has the window's layout and start-up."""
     def __init__(self):
@@ -355,6 +357,61 @@ class MainWindow(DataMixin, ListsMixin, GalleryMixin, ActionsMixin, FoldersMixin
         self.omni.setGeometry((tb.width() - w) // 2, (tb.height() - h) // 2, w, h)
         self.omni.raise_()
         self.omni.show()
+
+    def build_rail_menu(self, key):
+        """(1.66) The right-click menu of a rail button (separate so it can be tested)."""
+        m = QMenu(self)
+        tabs = {"people": 0, "folders": 1, "albums": 2, "smart": 3}
+        if key in tabs:
+            i = tabs[key]
+            tree = self.trees[i]
+            m.addAction(f"Show {('People', 'Folders', 'Albums', 'Smart groups')[i]}",
+                        lambda: self.side_tabs.setCurrentIndex(i))
+            if key == "people":
+                a = m.addAction("Only people with faces to confirm")
+                a.setCheckable(True)
+                a.setChecked(self.pending_only_cb.isChecked())
+                a.toggled.connect(self.pending_only_cb.setChecked)
+                m.addAction("Quick review…\tCtrl+R", self.a_review.trigger)
+            elif key == "folders":
+                m.addAction("New folder…\tCtrl+Shift+N", self.new_category)
+                m.addAction("New vault…", self.new_vault)
+            elif key == "albums":
+                m.addAction("New album…", self.new_album)
+                m.addAction("New smart album…", lambda: self.new_smart_album())
+                m.addAction("Suggested smart albums…", self.choose_smart_suggestions)
+            elif key == "smart":
+                for k, label in (("smart_home", "Overview"), ("same", "Possibly the same person"),
+                                 ("unknown", "Unknown faces"), ("dupes", "Duplicates"),
+                                 ("unassoc", "Unassociated files")):
+                    m.addAction(label, lambda k=k: (self.side_tabs.setCurrentIndex(3), self.show_view((k, None))))
+            m.addSeparator()
+            m.addAction("Expand everything", lambda: (self.side_tabs.setCurrentIndex(i), tree.expandAll()))
+            m.addAction("Collapse everything", lambda: (self.side_tabs.setCurrentIndex(i), tree.collapseAll()))
+        elif key == "watcher":
+            m.addAction("Open Gallery Watcher", self.a_browser.trigger)
+            m.addAction(self.a_galleries)
+        elif key == "history":
+            m.addAction("Open History…", self.show_history)
+        elif key == "settings":
+            m.addAction("Open Settings…", self.a_settings.trigger)
+            m.addAction(self.a_safe)
+            m.addAction("Keyboard keys…", self.show_keys)
+        elif key == "discard":
+            n = self.update_discard_badge()
+            m.addAction("Open ~To Be Discarded", self.open_discarded)
+            a = m.addAction(f"Move all {n:,} to the Recycle Bin…" if n else "Move everything to the Recycle Bin…",
+                            self.recycle_discarded)
+            a.setEnabled(bool(n))
+        elif key == "help":
+            for a in self.help_menu(m).actions():
+                m.addAction(a)
+        return m
+
+    def rail_menu(self, key, global_pos):
+        m = self.build_rail_menu(key)
+        if not m.isEmpty():
+            m.exec(global_pos)
 
     def open_discarded(self):
         """The rail's Discard button: Smart groups > ~To Be Discarded."""
@@ -744,6 +801,14 @@ class MainWindow(DataMixin, ListsMixin, GalleryMixin, ActionsMixin, FoldersMixin
         self.help_btn.setMenu(self.help_menu(self.help_btn))
         self.help_btn.setPopupMode(QToolButton.InstantPopup)
         self.help_btn.setStyleSheet("QToolButton::menu-indicator { image: none; width: 0; }")
+        # (1.66) right-click on any rail button: what that place offers
+        self.history_btn = hb
+        rail_keys = [(self.rail_group.button(i), k) for i, k in enumerate(("people", "folders", "albums", "smart"))]
+        rail_keys += [(self.watcher_btn, "watcher"), (hb, "history"), (self.settings_btn, "settings"),
+                      (self.discard_btn, "discard"), (self.help_btn, "help")]
+        for btn, k in rail_keys:
+            btn.setContextMenuPolicy(Qt.CustomContextMenu)
+            btn.customContextMenuRequested.connect(lambda pos, btn=btn, k=k: self.rail_menu(k, btn.mapToGlobal(pos)))
 
         def rail_sync(i):
             b = self.rail_group.button(i)

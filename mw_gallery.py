@@ -1014,6 +1014,18 @@ class GalleryMixin:
                                      "with the photos beside them - or tag them, or drag them onto a person or "
                                      "folder, yourself.\nFix anything that's wrong, then Done checking.")
             self.set_buttons([("Done checking", lambda: self.done_checking(ident), True)])
+        elif kind == "recheck":              # (1.66) Check again: faces that may not be who they're named as
+            what, res, rows = self.recheck_rows(ident)
+            self.title.setText(f"Check again: {what}")
+            nmove = sum(1 for r in res if r[5])
+            self.subtitle.setText(
+                (f"{len(res):,} face{'s' if len(res) != 1 else ''} that may not be who they're named as - "
+                 "most doubtful first. C or Looks right keeps them (they aren't listed again), R takes the "
+                 "name off." if res else "Nothing left to check.")
+                + (f" {nmove} look more like someone else: Move to who they look like." if nmove else ""))
+            self.set_buttons([("Looks right", self.act_recheck_ok),
+                              ("Move to who they look like", self.act_recheck_move) if nmove else None,
+                              ("Check again", self.act_recheck_again)])
         elif kind == "ai":
             cond = "ph.ai>0" if ident is None else f"ph.ai={int(ident)}"
             rows = c.execute(f"""SELECT -ph.id, ph.path, ph.ai_info, 1 FROM photos ph WHERE {cond} AND ph.error IS NULL
@@ -1396,6 +1408,8 @@ class GalleryMixin:
         face_keys = ["[C]onfirm", "[R]emove Face", "[T]ag Person", "[D]iscard", "Sort [L]ater", "[N]ot a Face", "[I]gnore"]
         if kind == "person":
             items = ["[Enter] Rename"] + face_keys + ["Set C[a]tegory"]
+        elif kind == "recheck":
+            items = ["[C] Looks right", "[R] Not this person", "[N]ot a Face", "[I]gnore", "[D]iscard"]
         elif kind == "group":
             items = ["[Enter] Name", "[R]emove Face", "[T]ag Person", "[D]iscard", "Sort [L]ater", "[N]ot a Face", "[I]gnore"]
         elif kind in ("unknown", "partial"):

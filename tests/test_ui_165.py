@@ -71,3 +71,54 @@ def test_update_button_small_until_update(window, qapp):
     assert "9.9.9" in w.update_btn.text()
     w.show_update_state(None)
     assert w.update_btn.toolButtonStyle() == Qt.ToolButtonIconOnly
+
+
+def test_closer_look_closing_with_a_redraw_queued(window, qapp):
+    """(1.65.1) Closing Closer look right after it resized left a redraw queued for its deleted pictures
+    ('Internal C++ object (_Click) already deleted')."""
+    import gc
+    import closer_look
+    w = window
+    a, b = [r[0] for r in w.conn.execute("SELECT id FROM persons WHERE name IN ('Alice','Bob') ORDER BY name")]
+    errors = []
+    import sys
+    old = sys.excepthook
+    sys.excepthook = lambda *e: errors.append(e)
+    try:
+        dlg = closer_look.CloserLook(w, a, b, "faces look alike")
+        dlg.show()
+        pump(qapp, 0.2)
+        for s, _u in dlg.sides:                              # queues the strips' redraw…
+            s.resize(s.width() + 40, s.height() + 20)
+        import shiboken6
+        dlg.close()
+        strips = [s for s, _u in dlg.sides]
+        shiboken6.delete(dlg)                                # …and the window goes before it runs
+        del dlg
+        gc.collect()
+        assert not shiboken6.isValid(strips[0])
+        pump(qapp, 0.3)
+    finally:
+        sys.excepthook = old
+    assert not errors, errors
+
+
+def test_closer_look_picking_keeps_the_small_faces(window, qapp):
+    """(1.65.1) Picking another small face only moves the highlight: the row isn't rebuilt (which let the
+    big picture cover it), and the big picture stays above the row."""
+    import closer_look
+    w = window
+    a, b = [r[0] for r in w.conn.execute("SELECT id FROM persons WHERE name IN ('Alice','Bob') ORDER BY name")]
+    dlg = closer_look.CloserLook(w, a, b, "faces look alike")
+    dlg.resize(1100, 700)
+    dlg.show()
+    pump(qapp, 0.4)
+    s = dlg.sides[0][0]
+    thumbs = list(s._thumbs)
+    assert len(thumbs) >= 2
+    s.pick(1)
+    pump(qapp, 0.3)
+    assert s._thumbs == thumbs and all(t.isVisible() for t in thumbs)
+    assert "#2d8cd1" in thumbs[1].styleSheet() and "transparent" in thumbs[0].styleSheet()
+    assert s.big.geometry().bottom() < thumbs[0].geometry().top()
+    dlg.close()

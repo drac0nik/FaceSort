@@ -89,6 +89,17 @@ class FaceStrip(QWidget):
             rp = round_pixmap(pm, int(big * dpr), radius=int(16 * dpr))
         rp.setDevicePixelRatio(dpr)
         self.big.setPixmap(rp)
+        shown = unit.show[:7]
+        key = (id(unit), tuple(shown), small)
+        if key == getattr(self, "_row_key", None) and getattr(self, "_thumbs", None):
+            # (1.65.1) the same faces: only the highlight moves. Rebuilding the row here let the big
+            # picture take its space for a moment and paint over the new small faces.
+            for i, lb in enumerate(self._thumbs):
+                lb.setStyleSheet("border: 3px solid #2d8cd1; border-radius: 12px;" if i == self.main_i
+                                 else "border: 3px solid transparent; border-radius: 12px;")
+            return
+        self._row_key = key
+        self._thumbs = []
         while self.row.count():
             w = self.row.takeAt(0).widget()
             if w:
@@ -96,7 +107,6 @@ class FaceStrip(QWidget):
                 w.setParent(None)
                 w.deleteLater()
         self.row.addStretch()
-        shown = unit.show[:7]
         if len(shown) > 1:
             for i, fid in enumerate(shown):
                 lb = _Click(lambda i=i: self.pick(i), "Show this one big")
@@ -104,6 +114,8 @@ class FaceStrip(QWidget):
                 lb.setStyleSheet("border: 3px solid #2d8cd1; border-radius: 12px;" if i == self.main_i
                                  else "border: 3px solid transparent; border-radius: 12px;")
                 self.row.addWidget(lb)
+                lb.show()
+                self._thumbs.append(lb)
         self.row.addStretch()
 
     def pick(self, i):
@@ -113,7 +125,14 @@ class FaceStrip(QWidget):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         if self.unit is not None:
-            QTimer.singleShot(0, lambda: self.show_unit(self.unit))
+            # (1.65.1) tied to this strip: a redraw still queued when its window closes (Closer look) is
+            # dropped instead of drawing on pictures that are already gone
+            QTimer.singleShot(0, self, self._redraw)
+
+    def _redraw(self):
+        import shiboken6
+        if self.unit is not None and shiboken6.isValid(self) and shiboken6.isValid(self.big):
+            self.show_unit(self.unit)
 
 
 class QuickReview(QWidget):

@@ -153,6 +153,29 @@ Import limit (toolbar)
   ready for the next batch. With a limit set, FaceSort doesn't import anything by
   itself when it starts.
 
+1.66.0
+- Check again for wrong matches: right-click a person (or a folder) on the left. FaceSort compares
+  every face named as that person - or every named face in the folder - with that person's other
+  faces and with everyone else, and lists the doubtful ones, most doubtful first, under:
+  - Looks more like someone else ("looks like Bob"): "Move to who they look like" gives them to that
+    person in one go
+  - Two of them in one photo: the same person can't be in a photo twice - one of them is wrong
+  - Weak match: not much like their other faces
+  - Unusual for them: far less alike than this person's faces usually are
+  C or Looks right keeps a face (and it isn't listed again for that person); R takes the name off;
+  N, I and D work as usual. Check again (button) looks over them once more.
+- Right-click any button on the left rail for what that place offers: People (only people with faces
+  to confirm, Quick review, expand / collapse), Folders (new folder, new vault), Albums (new album, new
+  smart album, suggestions), Smart (Overview, Possibly the same person, Unknown faces, Duplicates,
+  Unassociated files), Watcher (open, check galleries), History, Settings (Safe view, keyboard keys),
+  Discard (open, move everything to the Recycle Bin) and Help.
+- Fixed: closing Closer look could log two errors ("Internal C++ object (_Click) already deleted").
+  Its pictures had a redraw still queued after the window was gone; the redraw is now dropped along
+  with the window.
+- Fixed: in Closer look, clicking another small face made the big picture spread over the row of small
+  faces (they disappeared but could still be clicked through it). Picking a face now only moves the
+  highlight; the row stays where it is.
+
 1.65.0
 - Possibly the same person: each pair has a Closer look button. It opens both people side by side,
   big: their clearest faces (click a small one to see it big), the whole photos with F (or a click on
