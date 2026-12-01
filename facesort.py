@@ -38,6 +38,15 @@ from mw_web import WebMixin
 from mw_recheck import RecheckMixin
 
 
+class HeaderBar(QToolBar):
+    """(1.66.1) The top bar never sets how wide the window must be (its buttons and the progress pill
+    made a maximized window creep wider than the screen). On a narrow window the last buttons fold
+    into the » menu at the right instead."""
+    def minimumSizeHint(self):
+        s = super().minimumSizeHint()
+        return QSize(min(s.width(), 320), s.height())
+
+
 class MainWindow(DataMixin, ListsMixin, GalleryMixin, ActionsMixin, FoldersMixin,
                  EngineMixin, AlbumsMixin, VaultsMixin, SettingsMixin, JobsMixin, FilesMixin, WebMixin, RecheckMixin,
                  QMainWindow):
@@ -170,7 +179,7 @@ class MainWindow(DataMixin, ListsMixin, GalleryMixin, ActionsMixin, FoldersMixin
     def _build_toolbar(self):
         """(1.63) The header: the app's name, one search box, what's running, Next task, Import, and the
         Library / Help menus - everything the old row of buttons had, nothing removed."""
-        tb = QToolBar("Main")
+        tb = HeaderBar("Main")
         tb.setObjectName("header")
         tb.setMovable(False)
         tb.setFloatable(False)
@@ -755,7 +764,7 @@ class MainWindow(DataMixin, ListsMixin, GalleryMixin, ActionsMixin, FoldersMixin
         sl.addWidget(self.side_tabs)
         sl.addWidget(self.side_stack, 1)
         self.side_tabs.hide()                   # (1.63) the rail picks the list; the tabs stay as its model
-        side.setMinimumWidth(240)
+        side.setMinimumWidth(220)
         # the rail: People, Folders, Albums, Smart groups - and History
         self.rail = QWidget()
         self.rail.setObjectName("rail")
@@ -863,11 +872,11 @@ class MainWindow(DataMixin, ListsMixin, GalleryMixin, ActionsMixin, FoldersMixin
         self._rail_compact = False
         sw.addWidget(self.rail_scroll)
         sw.addWidget(side, 1)
-        sidewrap.setMinimumWidth(64 + 240)
+        sidewrap.setMinimumWidth(64 + 220)
         split.addWidget(sidewrap)
 
         main = QWidget()
-        main.setMinimumWidth(460)
+        main.setMinimumWidth(380)            # (1.66.1 was 460: fits a scaled laptop screen)
         ml = QVBoxLayout(main)
         ml.setContentsMargins(12, 10, 10, 6)
         hdr = QHBoxLayout()

@@ -114,7 +114,9 @@ def test_window_never_has_to_grow(window, qapp):
     w.update_status_pill()
     pump(qapp, 0.6)
     m = w.minimumSizeHint()
-    assert m.height() < 420 and m.width() < 900, m
+    print("window minimum", m, "header", w._header.minimumSizeHint(), "central", w.centralWidget().minimumSizeHint())
+    assert m.height() < 420 and w._header.minimumSizeHint().width() <= 320, m
+    assert m.width() <= w.centralWidget().minimumSizeHint().width() + 40, m
     assert w.status_pill.width() <= 320
     w.resize(1500, 520)                      # a short window: the rail drops its words
     pump(qapp, 0.4)

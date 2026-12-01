@@ -160,7 +160,9 @@ Import limit (toolbar)
   progress text in the top bar could widen it the same way.
   - The rail now drops the words under its icons when the window is short (hover for the name), and
     scrolls if even that doesn't fit.
-  - The progress text in the top bar is shortened to fit (hover for all of it).
+  - The progress text in the top bar is shortened to fit (hover for all of it), and the top bar
+    folds its last buttons into » rather than widening the window.
+  - The panels can be made a little narrower, so everything fits on a scaled laptop screen.
   If your window is already too big, un-maximize and maximize it again once (or restart FaceSort).
 
 1.66.0
