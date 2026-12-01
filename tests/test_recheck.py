@@ -100,3 +100,25 @@ def test_rail_menus(window, qapp):
     texts = [a.text() for a in w.build_rail_menu("discard").actions()]
     assert texts[0] == "Open ~To Be Discarded"
     assert w.discard_btn.contextMenuPolicy() == w.discard_btn.contextMenuPolicy().CustomContextMenu
+
+
+def test_window_never_has_to_grow(window, qapp):
+    """(1.66.1) A maximized window crept down behind the taskbar: the rail's fixed height (plus the
+    progress strip) and long progress text set a minimum size bigger than a scaled screen."""
+    w = window
+    w.resize(1500, 900)
+    w.show()
+    pump(qapp, 0.3)
+    w.prog_strip.show()
+    w.prog_label.setText("Scanning " + "C:/a very long folder/" * 20)
+    w.update_status_pill()
+    pump(qapp, 0.6)
+    m = w.minimumSizeHint()
+    assert m.height() < 420 and m.width() < 900, m
+    assert w.status_pill.width() <= 320
+    w.resize(1500, 520)                      # a short window: the rail drops its words
+    pump(qapp, 0.4)
+    assert w._rail_compact and w.discard_btn.height() == 40
+    w.resize(1500, 900)
+    pump(qapp, 0.4)
+    assert not w._rail_compact and w.discard_btn.height() == 54

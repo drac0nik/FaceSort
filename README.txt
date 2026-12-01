@@ -153,6 +153,16 @@ Import limit (toolbar)
   ready for the next batch. With a limit set, FaceSort doesn't import anything by
   itself when it starts.
 
+1.66.1
+- Fixed: a maximized window slowly crept down (and right) until its bottom was behind the taskbar.
+  The left rail's buttons had a fixed total height, and with the progress strip showing that was
+  taller than a screen with Windows scaling - so the window grew to fit and never shrank back. Long
+  progress text in the top bar could widen it the same way.
+  - The rail now drops the words under its icons when the window is short (hover for the name), and
+    scrolls if even that doesn't fit.
+  - The progress text in the top bar is shortened to fit (hover for all of it).
+  If your window is already too big, un-maximize and maximize it again once (or restart FaceSort).
+
 1.66.0
 - Check again for wrong matches: right-click a person (or a folder) on the left. FaceSort compares
   every face named as that person - or every named face in the folder - with that person's other

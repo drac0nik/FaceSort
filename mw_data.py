@@ -414,6 +414,9 @@ class DataMixin:
             helpers.pool().touch()
 
     def eventFilter(self, obj, ev):
+        rs = getattr(self, "rail_scroll", None)
+        if rs is not None and obj is rs.viewport() and ev.type() == QEvent.Resize:
+            QTimer.singleShot(0, self.fit_rail)           # (1.66.1) icons only on a short window
         if obj is getattr(self, "_header", None) and ev.type() in (QEvent.Resize, QEvent.LayoutRequest, QEvent.Show):
             QTimer.singleShot(0, self.place_omni)       # (1.63.1) keep the search box centred
         if ev.type() in (QEvent.KeyPress, QEvent.MouseButtonPress, QEvent.Wheel):

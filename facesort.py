@@ -220,6 +220,7 @@ class MainWindow(DataMixin, ListsMixin, GalleryMixin, ActionsMixin, FoldersMixin
         # what's running (the progress strip below has Stop and the details)
         self.status_pill = QLabel()
         self.status_pill.setObjectName("statuspill")
+        self.status_pill.setMaximumWidth(320)          # (1.66.1) long progress text can't widen the window
         self.status_pill.hide()
         self.a_pill = tb.addWidget(self.status_pill)
         self.a_pill.setVisible(False)
@@ -358,6 +359,30 @@ class MainWindow(DataMixin, ListsMixin, GalleryMixin, ActionsMixin, FoldersMixin
         self.omni.raise_()
         self.omni.show()
 
+    def rail_buttons(self):
+        return [b for b in self.rail.findChildren(QToolButton) if b.property("rail") == "true"]
+
+    def fit_rail(self):
+        """(1.66.1) Words under the rail's icons when there's room; icons only when the window is short
+        (the words are in each button's tooltip). The rail scrolls if even that doesn't fit."""
+        if not hasattr(self, "rail_scroll"):
+            return
+        btns = self.rail_buttons()
+        lay = self.rail.layout()
+        m = lay.contentsMargins()
+        fixed = m.top() + m.bottom() + 8 + lay.spacing() * max(0, len(btns))
+        full = fixed + 54 * len(btns)
+        avail = self.rail_scroll.viewport().height()
+        compact = avail < full
+        if compact == self._rail_compact:
+            return
+        self._rail_compact = compact
+        for b in btns:
+            b.setToolButtonStyle(Qt.ToolButtonIconOnly if compact else Qt.ToolButtonTextUnderIcon)
+            b.setFixedSize(52, 40 if compact else 54)
+        if hasattr(self, "update_discard_badge"):
+            self.update_discard_badge()
+
     def build_rail_menu(self, key):
         """(1.66) The right-click menu of a rail button (separate so it can be tested)."""
         m = QMenu(self)
@@ -488,6 +513,7 @@ class MainWindow(DataMixin, ListsMixin, GalleryMixin, ActionsMixin, FoldersMixin
             txt = "Working…"
         if on:
             short = txt if len(txt) <= 48 else txt[:46] + "…"
+            short = self.status_pill.fontMetrics().elidedText(short, Qt.ElideMiddle, 280)   # (1.66.1)
             self.status_pill.setText("●  " + short)
             self.status_pill.setToolTip(txt)
         if self.a_pill.isVisible() != bool(on):
@@ -821,7 +847,21 @@ class MainWindow(DataMixin, ListsMixin, GalleryMixin, ActionsMixin, FoldersMixin
         sw = QHBoxLayout(sidewrap)
         sw.setContentsMargins(0, 0, 0, 0)
         sw.setSpacing(0)
-        sw.addWidget(self.rail)
+        # (1.66.1) the rail never sets how tall the window must be: on a short screen (or with Windows
+        # scaling) its buttons drop their words, and if even that doesn't fit it scrolls. Before, its
+        # fixed height plus the progress strip could push a maximized window down behind the taskbar.
+        self.rail_scroll = QScrollArea()
+        self.rail_scroll.setObjectName("rail")
+        self.rail_scroll.setWidget(self.rail)
+        self.rail_scroll.setWidgetResizable(True)
+        self.rail_scroll.setFixedWidth(64)
+        self.rail_scroll.setFrameShape(QFrame.NoFrame)
+        self.rail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.rail_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.rail_scroll.setMinimumHeight(0)
+        self.rail_scroll.viewport().installEventFilter(self)
+        self._rail_compact = False
+        sw.addWidget(self.rail_scroll)
         sw.addWidget(side, 1)
         sidewrap.setMinimumWidth(64 + 240)
         split.addWidget(sidewrap)
