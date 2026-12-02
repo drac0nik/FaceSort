@@ -153,6 +153,24 @@ Import limit (toolbar)
   ready for the next batch. With a limit set, FaceSort doesn't import anything by
   itself when it starts.
 
+1.66.2
+Fixed: moving photos could leave a second copy behind - the extra copies you were seeing in Duplicates.
+- When a photo was being moved (auto-move out of ~Unsorted, Sort into folders, Undo, cleaning up
+  empty folders) and the file happened to be open for a moment - by FaceSort reading its thumbnail,
+  Windows' search indexer, an antivirus or a viewer - Windows refused the move ("being used by another
+  process"). The move then fell back to copying the photo and deleting the original; the delete was
+  refused too, so both files stayed. Your log from 29 November shows 27 photos that went this way.
+  Now a file that's open is waited for and tried again (for up to about 9 seconds); only a move to
+  another drive copies, and if the original can't be removed afterwards the copy is taken back - a
+  move either happens or leaves everything as it was.
+- A group photo's copy (one for each person on it) that later had its names written into it (Write
+  tags) no longer counts as a different file: sorting again used to copy it back as "name (2).jpg".
+  Copies that differ only in their tags are now recognised as the same picture.
+- In Duplicates, of two equal copies the one that's kept (the "best") is now the one already sorted
+  into a person's folder rather than the one in ~Unsorted, and "name.jpg" rather than "name (2).jpg".
+To clear the copies made before this version: Smart groups > Duplicates - the copies that are exactly
+the same are marked, and the kept one is the sorted one.
+
 1.66.1
 - Fixed: a maximized window slowly crept down (and right) until its bottom was behind the taskbar.
   The left rail's buttons had a fixed total height, and with the progress strip showing that was

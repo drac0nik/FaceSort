@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor, FIRST_COMPLETED, wait
 
 import aidetect
 import companions
+import fileops
 import convert
 import engine
 import known
@@ -796,15 +797,26 @@ def _same_file(a, b):
         return False
 
 
+def _move_quiet(a, b):
+    """A sidecar / extra file goes along if it can (it never holds anything FaceSort can't rebuild)."""
+    try:
+        if not os.path.exists(b):
+            fileops.move(a, b)
+    except OSError:
+        pass
+
+
 def _quick_same(a, b):
     """Same file without reading it: same size and modified time (a copy made by FaceSort keeps
-    both), else a full comparison."""
+    both), else a full comparison. (1.66.2) Two JPEGs that differ only in their tags (Write tags
+    puts names into each copy) are the same picture too - before, a group photo's copy got copied
+    back as "name (2).jpg"."""
     try:
         sa, sb = os.stat(a), os.stat(b)
     except OSError:
         return False
     if sa.st_size != sb.st_size:
-        return False
+        return fileops.same_picture(a, b)
     if int(sa.st_mtime) == int(sb.st_mtime):
         return True
     return _same_file(a, b)
@@ -939,7 +951,7 @@ def cleanup_empty_folders(roots, dest, progress=lambda d, t, m: None, whole=()):
             try:
                 os.makedirs(discard, exist_ok=True)
                 target = _free_dir(discard, os.path.basename(d.rstrip("\\/")))
-                shutil.move(d, target)
+                fileops.move_dir(d, target)
                 moved.append((d, target))
             except OSError:
                 pass
@@ -981,7 +993,7 @@ def cleanup_left_behind(dirs, dest):
         try:
             os.makedirs(discard, exist_ok=True)
             target = _free_dir(discard, os.path.basename(d.rstrip("\\/")))
-            shutil.move(d, target)
+            fileops.move_dir(d, target)
             moved.append((d, target))
         except OSError:
             pass
@@ -1255,14 +1267,14 @@ def export_folders(conn, dest, include_suggestions=False, move=False,
                 comps = companions.companions(current)        # Takeout .json, .aae, .thm
                 if move and k == 0:
                     if not there:
-                        shutil.move(current, target)
+                        fileops.move(current, target)       # (1.66.2: never leaves two copies)
                         if sc:
-                            shutil.move(sc, xmp.sidecar_path(target))
+                            _move_quiet(sc, xmp.sidecar_path(target))
                         _carry_companions(comps, target, current, move=True)
                     elif os.path.normcase(os.path.abspath(target)) != os.path.normcase(os.path.abspath(current)):
                         os.remove(current)  # an identical copy is already there (earlier export)
                         if sc and not os.path.exists(xmp.sidecar_path(target)):
-                            shutil.move(sc, xmp.sidecar_path(target))
+                            _move_quiet(sc, xmp.sidecar_path(target))
                     new = store.norm_path(target)
                     clash = conn.execute("SELECT id FROM photos WHERE path=? AND id<>?", (new, pid)).fetchone()
                     if clash:   # target was already in the library as its own photo
@@ -1425,7 +1437,7 @@ def _file_drop_files(conn, dest, move, include_dropped, dir_dests, stats, log_ro
                         fsx.mark_made(conn, target)
                     continue
                 if move and k == 0:
-                    shutil.move(path, target)
+                    fileops.move(path, target)
                     first = target
                     log_rows.append((path, store.norm_path(target)))
                     conn.execute("UPDATE photos SET path=? WHERE path=?", (store.norm_path(target), path))
@@ -1449,7 +1461,7 @@ def _carry_companions(comps, target, src, move):
         if os.path.exists(to):
             continue
         try:
-            (shutil.move if move else shutil.copy2)(p, to)
+            (fileops.move if move else shutil.copy2)(p, to)
         except OSError:
             pass
 
@@ -1460,9 +1472,9 @@ def _discard_original(src, dest):
     os.makedirs(discard, exist_ok=True)
     wt, _ = _free_name(discard, os.path.basename(src))
     sc = _sidecar(src)
-    shutil.move(src, wt)
+    fileops.move(src, wt)
     if sc:
-        shutil.move(sc, xmp.sidecar_path(wt))
+        _move_quiet(sc, xmp.sidecar_path(wt))
     return wt
 
 

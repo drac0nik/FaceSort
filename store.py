@@ -2957,6 +2957,10 @@ def set_dup_skip(conn, photo_ids=(), folder_id=None, on=True):
     conn.commit()
 
 
+_UNSORTED_RE = re.compile(r"[\\/]~Unsorted[\\/]", re.I)
+_NUMBERED_RE = re.compile(r" \(\d+\)\.[^.]+$")
+
+
 def duplicate_sets(conn, threshold=DUP_SIMILAR, progress=None, cancelled=lambda: False, check_new=True):
     """Sets of the same picture: exact copies, and resized / re-saved / lightly edited copies.
     Not frames from the same video or shots in a burst - anything that moved makes them different.
@@ -3118,7 +3122,12 @@ def duplicate_sets(conn, threshold=DUP_SIMILAR, progress=None, cancelled=lambda:
         if len(ids) < 2:
             continue
         best = max(ids, key=lambda i: (prefer_raw and is_raw[i], (info[i][2] or 0) * (info[i][3] or 0),
-                                       info[i][4] or 0, -(info[i][5] or 9e12), -len(info[i][6])))
+                                       info[i][4] or 0, -(info[i][5] or 9e12),
+                                       # (1.66.2) of equal copies: the one already sorted (not in ~Unsorted),
+                                       # and the original name rather than "name (2)"
+                                       not _UNSORTED_RE.search(info[i][6]),
+                                       not _NUMBERED_RE.search(os.path.basename(info[i][6])),
+                                       -len(info[i][6])))
         sizes = {info[i][4] for i in ids}
         exact = len(sizes) == 1 and len({sha.of(i) for i in ids}) == 1
         out.append({"ids": ids, "best": best, "exact": exact})

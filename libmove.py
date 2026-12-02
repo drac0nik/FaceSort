@@ -14,7 +14,6 @@ The library is the Photos library folder (Settings), else the Sort into folders 
 import os
 
 import fsx
-import shutil
 
 import companions
 import engine
@@ -124,17 +123,11 @@ def _free(dst):
 
 
 def _move(src, dst):
-    """Rename on the same drive; across drives copy, check the size, then remove the original."""
-    try:
-        os.rename(src, dst)
-        return
-    except OSError:
-        pass
-    shutil.copy2(src, dst)
-    if os.path.getsize(dst) != os.path.getsize(src):
-        os.remove(dst)
-        raise OSError("the copy came out a different size - the original was kept")
-    os.remove(src)
+    """Rename on the same drive (waiting a moment if the file is open); across drives copy, check,
+    then remove the original. (1.66.2) Never leaves both: before, a file that was open for a moment
+    ("being used by another process") was copied, couldn't be removed, and stayed twice."""
+    import fileops
+    fileops.move(src, dst)
 
 
 def move_file(src, dst):

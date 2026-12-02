@@ -2,7 +2,6 @@
 import html
 import os
 import re
-import shutil
 import clip_search
 import details
 import jobs
@@ -191,7 +190,7 @@ class GalleryMixin:
                 try:
                     disc = os.path.join(dest, jobs.DISCARD_FOLDER)
                     os.makedirs(disc, exist_ok=True)
-                    shutil.move(f, jobs._free_dir(disc, os.path.basename(f.rstrip("\\/")) or "folder"))
+                    __import__("fileops").move_dir(f, jobs._free_dir(disc, os.path.basename(f.rstrip("\\/")) or "folder"))
                     moved += 1
                 except OSError as e:
                     log(f"moving empty folder {f}: {e}")

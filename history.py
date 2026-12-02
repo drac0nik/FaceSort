@@ -18,7 +18,6 @@ import contextlib
 import functools
 import json
 import os
-import shutil
 import threading
 import time
 
@@ -227,7 +226,7 @@ def undo(conn, entry_id):
             if os.path.exists(new) and not os.path.exists(old):
                 try:
                     os.makedirs(os.path.dirname(old), exist_ok=True)
-                    shutil.move(new, old)
+                    __import__("fileops").move(new, old)     # (1.66.2: never two copies)
                     with conn.write():
                         conn.execute("UPDATE photos SET path=? WHERE path=?", (old, new))
                     done += 1
