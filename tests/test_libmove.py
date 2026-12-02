@@ -20,6 +20,23 @@ def test_target_paths(tmp_path):
         assert libmove.target(r"C:\Downloads\a.jpg", lib) == os.path.join(lib, "~Unsorted", "C", "Downloads", "a.jpg")
 
 
+def test_dropped_folder_fully_moved_is_removed(window, tmp_path):
+    """(1.66.5) A dropped folder emptied by the move into the library is removed, sub-folders too."""
+    w = window
+    lib = tmp_path / "FaceSort Library"
+    lib.mkdir()
+    w.settings["library_root"] = store.norm_path(str(lib))
+    d = tmp_path / "Shoot 12"
+    write_photo(str(d / "a.jpg"), 951)
+    write_photo(str(d / "set 2" / "b.jpg"), 952)
+    os.makedirs(str(d / "set 2" / "empty"))
+    open(str(d / "Thumbs.db"), "w").write("x")
+    assert w.handle_drop([str(d)], answers={})
+    new = libmove.target(str(d), str(lib))
+    assert os.path.exists(os.path.join(new, "set 2", "b.jpg"))
+    assert not os.path.exists(str(d))
+
+
 def test_drop_moves_into_unsorted(window, tmp_path):
     w, c = window, window.conn
     lib = tmp_path / "FaceSort Library"
@@ -37,6 +54,8 @@ def test_drop_moves_into_unsorted(window, tmp_path):
     assert os.path.exists(j(new, "Anna", "a2.xmp"))                       # its sidecar came along
     assert os.path.exists(j(s, "Junk", "j1.jpg")) and not os.path.exists(j(new, "Junk"))   # left out: stays
     assert os.path.exists(j(new, "notes.txt")) and not os.path.exists(j(s, "notes.txt"))   # (1.58.1) they come too
+    assert not os.path.exists(j(s, "Anna"))           # (1.66.5) emptied by the move: removed
+    assert os.path.isdir(s) and os.path.isdir(j(s, "Junk"))   # still holds the skipped folder: stays
     assert store.norm_path(str(lib)) in w.settings["folders"]
     w.idle()
     a1 = pid_of(c, j(new, "Anna", "a1.jpg"))

@@ -297,6 +297,13 @@ class SettingsMixin:
             if dlg is not None:
                 dlg.close()
         keep = [lib] + list(folders)
+        if done:
+            # (1.66.5) the dropped folders, now emptied: removed (anything left in them stays, folder too)
+            emptied = [d for d in dirs if not any(libmove.inside(store.norm_path(d), k) for k in keep)]
+            gone = libmove.remove_emptied(emptied)
+            if gone:
+                log(f"import: removed {len(gone)} emptied folder(s) it came from: "
+                    + ", ".join(gone[-3:]) + (" …" if len(gone) > 3 else ""))
 
         def remap(p):
             p = store.norm_path(p)

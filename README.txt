@@ -153,6 +153,11 @@ Import limit (toolbar)
   ready for the next batch. With a limit set, FaceSort doesn't import anything by
   itself when it starts.
 
+1.66.5
+- Dropping folders: once their photos (and other files) have moved into the library, the folders they
+  came from are removed when nothing is left in them - sub-folders too. A folder that still holds
+  something (a file that couldn't be moved, or a part you chose to skip) stays, with that file.
+
 1.66.4
 - Dropping files or folders: the Add photos window that opens is now the active window, with the
   cursor in People - you can start typing names straight away. (Windows kept the keyboard with

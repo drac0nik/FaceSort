@@ -184,6 +184,32 @@ def run(conn, moves, progress=None, cancelled=None):
     return done, errors
 
 
+JUNK = ("thumbs.db", "desktop.ini", ".ds_store")
+
+
+def remove_emptied(dirs):
+    """(1.66.5) Dropped folders whose contents were all moved into the library: the folder and its
+    sub-folders are removed when nothing is left in them (only empty folders, Thumbs.db, desktop.ini).
+    A folder with anything else still in it - something that couldn't be moved, or was skipped -
+    stays, with that file. Returns the folders removed."""
+    gone = []
+    for root in dirs:
+        if not root or not os.path.isdir(root):
+            continue
+        for d, _subdirs, _names in os.walk(root, topdown=False):
+            try:
+                rest = [x for x in os.listdir(d) if x.lower() not in JUNK]
+                if rest:
+                    continue
+                for x in os.listdir(d):
+                    os.remove(os.path.join(d, x))
+                os.rmdir(d)
+                gone.append(d)
+            except OSError:
+                pass
+    return gone
+
+
 def remove_empty(root):
     """Empty folders left in ~Unsorted after their photos moved on."""
     if not root or not os.path.isdir(root):
