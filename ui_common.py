@@ -29,7 +29,7 @@ try:                                     # video playback (Qt's own player, FFmp
 except Exception:
     MEDIA_OK = False
 SPEEDS = (0.1, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 4.0)
-APP_VERSION = "1.66.3"
+APP_VERSION = "1.66.4"
 IDLE_REDRAW = 1.0       # seconds without a key / click before the sidebar and lists are fully redrawn when they
                         # can't be read ahead (1.45.3: 2.5; 1.50.3: 1.0)
 APPLY_QUIET = 0.35      # (1.50.3) numbers read ahead are swapped into the lists at a pause this long
@@ -884,3 +884,39 @@ again even after clearing the library. Back it up from Settings › Export peopl
 
 
 _crash_file = None
+
+
+def force_foreground(w, focus=None):
+    """(1.66.4) Make w the active window so typing goes straight into it - after a drop from Explorer
+    (or a browser) Windows keeps that program in front and refuses a plain activateWindow(): the
+    window opened but needed a click first. Windows only lets the program that has the keyboard
+    hand it over, so FaceSort briefly joins that program's input, takes the focus and lets go."""
+    w.show()
+    w.raise_()
+    w.activateWindow()
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            u = ctypes.windll.user32
+            k = ctypes.windll.kernel32
+            hwnd = int(w.winId())
+            fg = u.GetForegroundWindow()
+            if fg != hwnd:
+                pid = wintypes.DWORD()
+                fg_thread = u.GetWindowThreadProcessId(fg, ctypes.byref(pid))
+                me = k.GetCurrentThreadId()
+                attached = bool(fg_thread and fg_thread != me and u.AttachThreadInput(fg_thread, me, True))
+                try:
+                    u.keybd_event(0x12, 0, 0, 0)          # a tap of Alt: Windows then allows the switch
+                    u.keybd_event(0x12, 0, 2, 0)
+                    u.BringWindowToTop(hwnd)
+                    u.SetForegroundWindow(hwnd)
+                    u.SetFocus(hwnd)
+                finally:
+                    if attached:
+                        u.AttachThreadInput(fg_thread, me, False)
+        except Exception:
+            pass
+    if focus is not None:
+        focus.setFocus(Qt.ActiveWindowFocusReason)

@@ -153,6 +153,11 @@ Import limit (toolbar)
   ready for the next batch. With a limit set, FaceSort doesn't import anything by
   itself when it starts.
 
+1.66.4
+- Dropping files or folders: the Add photos window that opens is now the active window, with the
+  cursor in People - you can start typing names straight away. (Windows kept the keyboard with
+  Explorer or the browser you dragged from, so the window needed a click first.)
+
 1.66.3
 Fixes from the logs of 29 November - 2 December:
 - The window waited for the background up to 3 s at a time (97 s of waits in the log): reading what's

@@ -14,7 +14,7 @@ folders on FaceSort, and "Add folder…".
 import html
 import os
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QCompleter, QDialog, QDialogButtonBox, QFormLayout,
                                QHeaderView, QLabel, QLineEdit, QPushButton, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout)
@@ -83,6 +83,15 @@ def guess_use(name, depth, known_people):
 
 
 class ImportDialog(QDialog):
+    def showEvent(self, e):
+        """(1.66.4) Opened by a drop: in front and active, with the cursor in People, so you can type
+        straight away (before, Explorer kept the keyboard and the window needed a click)."""
+        super().showEvent(e)
+        from ui_common import force_foreground
+        QTimer.singleShot(0, lambda: force_foreground(self, self.people))
+        QTimer.singleShot(250, lambda: force_foreground(self, self.people) if self.isVisible()
+                          and not self.isActiveWindow() else None)
+
     def __init__(self, win, dirs, files, already, watch=False, defaults=None, source=""):
         """defaults: people / category / later filled in to start with (a watched gallery's settings);
         source: where they came from, shown under the title."""

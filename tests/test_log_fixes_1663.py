@@ -34,3 +34,33 @@ def test_clip_rows_for_removed_photos_are_skipped():
     import clip_search
     src = open(clip_search.__file__, encoding="utf-8").read()
     assert "WHERE EXISTS (SELECT 1 FROM photos WHERE id=?)" in src
+
+
+def test_import_window_takes_the_keyboard(qapp, monkeypatch):
+    """(1.66.4) The window a drop opens is made active, with the cursor in People."""
+    from PySide6.QtWidgets import QWidget
+    import importer
+    import ui_common
+    calls = []
+    monkeypatch.setattr(ui_common, "force_foreground", lambda w, f=None: calls.append((w, f)))
+
+    class Win(QWidget):
+        settings = {}
+        conn = None
+
+        def people_by_recent(self):
+            return ["Alice", "Bob"]
+
+        def categories_by_use(self):
+            return []
+    win = Win()
+    try:
+        dlg = importer.ImportDialog(win, [], ["/x/a.jpg"], 0)
+    except Exception:
+        import pytest
+        pytest.skip("the window needs a library here")
+    dlg.show()
+    from conftest import pump
+    pump(qapp, 0.1)
+    assert calls and calls[0][0] is dlg and calls[0][1] is dlg.people
+    dlg.close()
