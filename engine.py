@@ -6,6 +6,7 @@ Recognition: SFace  (face_recognition_sface_2021dec.onnx) -> 128-d embedding
 import os
 import sys
 import threading
+import time
 
 import cv2
 import numpy as np
@@ -1005,20 +1006,27 @@ class GpuBackend:
 
 _gpu = None
 _gpu_error = None
+_gpu_error_at = 0.0
 _gpu_lock = threading.Lock()
+GPU_RETRY_AFTER = 10 * 60      # (1.66.3) seconds before a failed graphics card is tried again
 
 
 def get_gpu(enabled=True):
-    """The shared GPU backend, or None (then the CPU path is used)."""
+    """The shared GPU backend, or None (then the CPU path is used). (1.66.3) A failure is tried again
+    after GPU_RETRY_AFTER: before, one hiccup (a driver reset while another job crashed the card)
+    kept every later scan in that helper on the CPU until FaceSort was restarted."""
     global _gpu, _gpu_error
     if not enabled:
         return None
     with _gpu_lock:
+        if _gpu is None and _gpu_error is not None and time.monotonic() - _gpu_error_at > GPU_RETRY_AFTER:
+            _gpu_error = None
         if _gpu is None and _gpu_error is None:
             try:
                 _gpu = GpuBackend(force_cpu_provider=os.environ.get("FACESORT_TEST_ORT") == "1")
             except Exception as e:
                 _gpu_error = str(e) or e.__class__.__name__
+                globals()["_gpu_error_at"] = time.monotonic()
         return _gpu
 
 
@@ -1044,9 +1052,9 @@ def reset_gpu():
 
 
 def disable_gpu(reason):
-    global _gpu, _gpu_error
+    global _gpu, _gpu_error, _gpu_error_at
     with _gpu_lock:
-        _gpu, _gpu_error = None, reason
+        _gpu, _gpu_error, _gpu_error_at = None, reason, time.monotonic()
 
 
 # ============================================================================ engine

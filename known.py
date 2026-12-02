@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS photo_tags(          -- people tagged on photos witho
 CREATE TABLE IF NOT EXISTS photo_categories(    -- each photo's category
     path TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE
 );
+CREATE INDEX IF NOT EXISTS photo_categories_name ON photo_categories(name);   -- (1.66.3: folder list in 0.0 s, was 2 s)
 CREATE TABLE IF NOT EXISTS tattoo_marks(        -- tattoos you marked / confirmed (by photo path)
     path TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE,
     x REAL, y REAL, w REAL, h REAL, src TEXT,

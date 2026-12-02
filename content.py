@@ -203,6 +203,17 @@ def read_missing(conn, progress=lambda d, t: None, cancelled=lambda: False):
     # (1.45) photos are decoded on several threads ahead of the models (decoding is most of the
     # time - the graphics card would otherwise sit waiting for the next picture)
     pictures = helpers.decoded(rows, lambda r: engine.load_image(r[1], max_side=960).bgr)
+    # (1.66.3) the pictures are read with the library untouched, then each batch is written in one
+    # quick step. Before, a write was opened for the first photo of every 20 and held while the
+    # next 19 were decoded and read (about 2 s) - the window waited for it each time it saved anything.
+    batch = []
+
+    def flush():
+        if batch:
+            conn.executemany("INSERT OR REPLACE INTO photo_content(photo_id, info, level) "
+                             "SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM photos WHERE id=?)", batch)
+            conn.commit()
+            batch.clear()
     for n, ((pid, path), bgr) in enumerate(pictures, 1):
         if cancelled():
             break
@@ -210,14 +221,13 @@ def read_missing(conn, progress=lambda d, t: None, cancelled=lambda: False):
             info = None if isinstance(bgr, Exception) else read_picture(bgr)
         except Exception:
             info = None
-        conn.execute("INSERT OR REPLACE INTO photo_content(photo_id, info, level) VALUES(?, ?, ?)",
-                     (pid, json.dumps(info) if info else None, level_of(info) if info else 3))
+        batch.append((pid, json.dumps(info) if info else None, level_of(info) if info else 3, pid))
         done += 1
         if n % 20 == 0:
-            conn.commit()
+            flush()
             progress(n, len(rows))
             time.sleep(0.01)
-    conn.commit()
+    flush()
     if done:
         update_subjects(conn)
     return done

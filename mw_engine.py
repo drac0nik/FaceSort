@@ -830,8 +830,9 @@ class EngineMixin:
         if self.view[0] in ("person", "category"):
             m.addAction("Create Folder… (the selected photos go in it)", self.create_folder_here)
         if self.view[0] == "person":
+            tree = store.folder_tree(self.conn)          # (1.66.3: once - it was read again per folder)
             pf = [(k, store.PATH_SEP.join(p)) for k, p in store.category_paths(self.conn).items()
-                  if store.folder_owner(self.conn, k) == self.view[1]]
+                  if tree.get(k, ("", None, None))[2] == self.view[1]]
             if pf:
                 mm = m.addMenu("Move to folder")
                 for k, lbl in sorted(pf, key=lambda x: x[1].casefold()):

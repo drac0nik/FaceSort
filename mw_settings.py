@@ -642,6 +642,19 @@ class SettingsMixin:
                 return False
             if getattr(getattr(self, "locker", None), "locked", False):
                 return False
+            # (1.66.3) not while the background helpers are reading photos (they may be reading these:
+            # Windows won't move a file that's open) - but not put off for more than 10 minutes
+            try:
+                import helpers
+                hbusy = helpers.has_pool() and helpers.pool().busy()
+            except Exception:
+                hbusy = False
+            if hbusy:
+                since = getattr(self, "_am_wait_since", None) or time.monotonic()
+                self._am_wait_since = since
+                if time.monotonic() - since < 600:
+                    return False
+            self._am_wait_since = None
             self._am_result = None
         if not pids:
             return False

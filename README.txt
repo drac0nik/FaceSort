@@ -153,6 +153,21 @@ Import limit (toolbar)
   ready for the next batch. With a limit set, FaceSort doesn't import anything by
   itself when it starts.
 
+1.66.3
+Fixes from the logs of 29 November - 2 December:
+- The window waited for the background up to 3 s at a time (97 s of waits in the log): reading what's
+  in each photo kept the library locked while it decoded the next 20 photos. It now reads them first
+  and saves each batch in one quick step.
+- Scans could stay on the CPU for the rest of the session after one graphics-card hiccup (scans of
+  9-11 minutes on the CPU in the log). The card is tried again after 10 minutes.
+- "FOREIGN KEY constraint failed" while making photos searchable by description: a photo removed while
+  a batch was being read (moved, or a duplicate taken out) failed the whole batch. Such photos are
+  skipped now.
+- Auto-move waits while the background helpers are reading photos (up to 10 minutes), so it doesn't
+  try to move a file they have open. (1.66.2 already makes sure such a file is never copied twice.)
+- Right-click on a person's photos opened slowly (the folder list was read once per folder) - now once.
+- The Import window's folder list loaded slowly (2 s) - it has an index now.
+
 1.66.2
 Fixed: moving photos could leave a second copy behind - the extra copies you were seeing in Duplicates.
 - When a photo was being moved (auto-move out of ~Unsorted, Sort into folders, Undo, cleaning up

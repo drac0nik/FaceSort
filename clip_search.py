@@ -273,9 +273,12 @@ def index_photos(conn, progress=lambda d, t, m: None, cancelled=lambda: False, b
         # quick write, saved at once. (A file that couldn't be read used to be written down
         # straight away - which kept the library locked while the rest of the batch loaded and
         # the model ran, and on a library with many such files tagging got "database is locked".)
-        rows = [(pid, v.tobytes()) for pid, v in zip(ids, vecs)] + [(pid, None) for pid in failed]
+        rows = [(pid, v.tobytes(), pid) for pid, v in zip(ids, vecs)] + [(pid, None, pid) for pid in failed]
         if rows:
-            conn.executemany("INSERT OR REPLACE INTO clip_emb(photo_id, vec) VALUES(?,?)", rows)
+            # (1.66.3) only photos still in the library: one removed while the batch was read (moved,
+            # or a duplicate taken out) failed the whole batch ("FOREIGN KEY constraint failed")
+            conn.executemany("INSERT OR REPLACE INTO clip_emb(photo_id, vec) "
+                             "SELECT ?, ? WHERE EXISTS (SELECT 1 FROM photos WHERE id=?)", rows)
             conn.commit()
         done += len(chunk)
         last = _t.monotonic()
