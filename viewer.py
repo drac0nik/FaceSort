@@ -11,7 +11,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QFont, QImage, QKeySequence, QMovie, QPixmap, QShortcut
-from PySide6.QtWidgets import (QScrollArea, 
+from PySide6.QtWidgets import (QScrollArea, QSizePolicy, 
     QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton, QSlider,
     QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 from icons import app_icon
@@ -52,6 +52,14 @@ def decode_picture(path, frame_t, low_light, is_video, boxes, max_side=4096):
 
 class _Decoded(QObject):
     done = Signal(object, object, object)          # key, (QImage, w, h) or None, error text
+
+
+class LegendScroll(QScrollArea):
+    """(1.66.6) The viewer's key list: asks for its list's full width, but can be given less."""
+    def sizeHint(self):
+        w = self.widget()
+        s = super().sizeHint()
+        return QSize(w.width() if w is not None else s.width(), s.height())
 
 
 class FitRow(QWidget):
@@ -213,7 +221,9 @@ class PhotoViewer(ViewerEditMixin, QWidget):
         self.zoom_label.setStyleSheet("color: gray;")
         self.zoom_label.setMinimumWidth(44)
         top.addWidget(self.zoom_label)
-        lay.addLayout(top)
+        # (1.66.6) narrow window: the extras step aside (each has its key: B, W) rather than widening it
+        self.top_row = FitRow(top, drop=[self.zoom_label, self.compare_b, self.boxes_b, self.tools_b])
+        lay.addWidget(self.top_row)
         self.path_label = path_label()
         lay.addWidget(self.path_label)
         self.name_label = QLabel()             # the file name, bold white (on a dark pill so it shows on light themes too)
@@ -307,14 +317,17 @@ class PhotoViewer(ViewerEditMixin, QWidget):
         mid.setSpacing(0)
         # (1.66.6) the key list scrolls when the window is short: its 30 lines used to set the
         # viewer's (and so the window's) minimum height - a maximized window grew down behind the taskbar
-        self.legend_scroll = QScrollArea()
+        self.legend_scroll = LegendScroll()
         self.legend_scroll.setWidget(self.legend)
         self.legend_scroll.setWidgetResizable(True)
         self.legend_scroll.setFrameShape(QFrame.NoFrame)
         self.legend_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.legend_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.legend_scroll.setFixedWidth(self.legend.width())
-        self.legend_scroll.setMinimumHeight(0)
+        # (it also gives way sideways: on a narrow window it's set aside instead of widening the window)
+        self.legend_scroll.setMaximumWidth(self.legend.width())
+        self.legend_scroll.setMinimumSize(0, 0)
+        self.legend_scroll.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        self.legend_scroll.installEventFilter(self)
         self.legend_scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
         mid.addWidget(self.legend_scroll)
         self.media = QStackedWidget()          # the photo (with face boxes), or the video playing
@@ -333,7 +346,6 @@ class PhotoViewer(ViewerEditMixin, QWidget):
                 self.media.addWidget(QWidget())
         self.compare = CompareView(self)        # page 3: two duplicates side by side
         self.media.addWidget(self.compare)
-        from PySide6.QtWidgets import QSizePolicy
         for i in range(self.media.count()):      # (1.66.6) the pages never set the window's minimum size
             self.media.widget(i).setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
             self.media.widget(i).setMinimumSize(0, 0)
@@ -1985,6 +1997,9 @@ class PhotoViewer(ViewerEditMixin, QWidget):
             self._ref_paint()
 
     def eventFilter(self, obj, ev):
+        if obj is getattr(self, "legend_scroll", None) and ev.type() == QEvent.Resize:
+            # too narrow to show the key list whole: its lines would be cut off - leave it out
+            self.legend.setVisible(self.legend_scroll.width() >= self.legend.width() - 2)
         if obj is self.legend and ev.type() == QEvent.Resize and self.ref_face:
             QTimer.singleShot(0, self._ref_paint)
         return super().eventFilter(obj, ev)

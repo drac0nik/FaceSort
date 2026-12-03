@@ -17,14 +17,16 @@ def test_viewer_doesnt_grow_the_window(window, qapp):
     w.open_viewer(w.model.index(r0))
     pump(qapp, 0.5)
     open_min = w.minimumSizeHint()
-    assert open_min.height() < 560 and open_min.width() < 1100, open_min
+    print("viewer open: window minimum", open_min)
+    assert open_min.height() < 560 and open_min.width() < 1000, open_min
+    assert w.viewer.legend.isVisible()                    # room enough: the key list shows
     # a narrow window: the button row steps aside instead of widening it
-    w.resize(1000, 700)
+    w.resize(900, 700)
     pump(qapp, 0.4)
-    assert w.viewer.btn_row.dropped
+    assert w.viewer.btn_row.dropped and not w.viewer.legend.isVisible()
     w.resize(1500, 900)
     pump(qapp, 0.4)
-    assert not w.viewer.btn_row.dropped
+    assert not w.viewer.btn_row.dropped and w.viewer.legend.isVisible()
     w.close_viewer()
     pump(qapp, 0.3)
     after = w.minimumSizeHint()

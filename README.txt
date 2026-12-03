@@ -161,9 +161,10 @@ Import limit (toolbar)
   the bottom of the screen.
   - Only the page on show (gallery or viewer) counts now.
   - The viewer itself fits a smaller screen: its key list scrolls when the window is short, the
-    photo area can be smaller, and on a narrow window the buttons under the photo step aside (Show in
-    folder, Open in default app, Find matches, Mark jewelry / tattoo, Tag person - all under ⋯ or on
-    their key) instead of widening the window.
+    photo area can be smaller, and on a narrow window things step aside instead of widening the
+    window: the buttons under the photo (Show in folder, Open in default app, Find matches, Mark
+    jewelry / tattoo, Tag person - all under ⋯ or on their key), the extras in the top bar (zoom,
+    compare, face boxes - B, photo tools - W) and the key list on the left.
   If your window is already too big, un-maximize and maximize it again once.
 - Duplicates: discarding copies (D) no longer pauses. The copies leave the gallery where you are
   (a set down to one photo goes; the others keep their place, count and Keep label updated) instead
