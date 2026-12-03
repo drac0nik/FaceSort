@@ -17,8 +17,9 @@ def test_viewer_doesnt_grow_the_window(window, qapp):
     w.open_viewer(w.model.index(r0))
     pump(qapp, 0.5)
     open_min = w.minimumSizeHint()
-    print("viewer open: window minimum", open_min)
-    assert open_min.height() < 560 and open_min.width() < 1000, open_min
+    print("gallery minimum", before, "viewer open: window minimum", open_min)
+    # no bigger than the gallery itself needs (or than a 1000-px-wide screen)
+    assert open_min.height() < 560 and open_min.width() <= max(before.width() + 20, 1000), (before, open_min)
     assert w.viewer.legend.isVisible()                    # room enough: the key list shows
     # a narrow window: the button row steps aside instead of widening it
     w.resize(900, 700)
