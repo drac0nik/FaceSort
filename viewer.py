@@ -11,7 +11,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QFont, QImage, QKeySequence, QMovie, QPixmap, QShortcut
-from PySide6.QtWidgets import (
+from PySide6.QtWidgets import (QScrollArea, 
     QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton, QSlider,
     QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 from icons import app_icon
@@ -52,6 +52,52 @@ def decode_picture(path, frame_t, low_light, is_video, boxes, max_side=4096):
 
 class _Decoded(QObject):
     done = Signal(object, object, object)          # key, (QImage, w, h) or None, error text
+
+
+class FitRow(QWidget):
+    """(1.66.6) A row of buttons that never makes the window wider: when it doesn't fit, the buttons
+    in drop (first first) are hidden, and shown again when there's room."""
+    def __init__(self, layout, drop):
+        super().__init__()
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.setLayout(layout)
+        self.drop, self.dropped = list(drop), []
+
+    def minimumSizeHint(self):
+        s = super().minimumSizeHint()
+        return QSize(min(s.width(), 260), s.height())
+
+    def _need(self, plus=None):
+        """Width the row needs with its shown buttons (and plus, a hidden one being tried)."""
+        lay = self.layout()
+        m = lay.contentsMargins()
+        w, n = m.left() + m.right(), 0
+        for i in range(lay.count()):
+            it = lay.itemAt(i)
+            wd = it.widget()
+            if wd is None:
+                w += it.minimumSize().width()      # spacing items (a stretch counts 0)
+                continue
+            if wd.isHidden() and wd is not plus:
+                continue
+            w += wd.sizeHint().width()
+            n += 1
+        return w + lay.spacing() * max(0, n - 1)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.fit()
+
+    def fit(self):
+        avail = self.width()
+        while self.dropped and self._need(plus=self.dropped[-1]) <= avail:   # room again: back they come
+            self.dropped.pop().show()
+        for b in self.drop:
+            if self._need() <= avail:
+                break
+            if b not in self.dropped and not b.isHidden():
+                b.hide()
+                self.dropped.append(b)
 
 
 class PhotoViewer(ViewerEditMixin, QWidget):
@@ -259,7 +305,18 @@ class PhotoViewer(ViewerEditMixin, QWidget):
         win.hires.ready.connect(self._ref_ready)
         mid = QHBoxLayout()
         mid.setSpacing(0)
-        mid.addWidget(self.legend)
+        # (1.66.6) the key list scrolls when the window is short: its 30 lines used to set the
+        # viewer's (and so the window's) minimum height - a maximized window grew down behind the taskbar
+        self.legend_scroll = QScrollArea()
+        self.legend_scroll.setWidget(self.legend)
+        self.legend_scroll.setWidgetResizable(True)
+        self.legend_scroll.setFrameShape(QFrame.NoFrame)
+        self.legend_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.legend_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.legend_scroll.setFixedWidth(self.legend.width())
+        self.legend_scroll.setMinimumHeight(0)
+        self.legend_scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        mid.addWidget(self.legend_scroll)
         self.media = QStackedWidget()          # the photo (with face boxes), or the video playing
         self.media.addWidget(self.canvas)
         self.player = None              # made the first time you play a video (sound devices are opened then)
@@ -276,6 +333,11 @@ class PhotoViewer(ViewerEditMixin, QWidget):
                 self.media.addWidget(QWidget())
         self.compare = CompareView(self)        # page 3: two duplicates side by side
         self.media.addWidget(self.compare)
+        from PySide6.QtWidgets import QSizePolicy
+        for i in range(self.media.count()):      # (1.66.6) the pages never set the window's minimum size
+            self.media.widget(i).setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+            self.media.widget(i).setMinimumSize(0, 0)
+        self.media.setMinimumSize(240, 160)
         self.low_light = int(win.settings.get("low_light", 0))
         self._ll_level, self._ll_frame, self._ll_busy = None, None, False
         self._ll_worker = LowLightWorker()
@@ -458,15 +520,20 @@ class PhotoViewer(ViewerEditMixin, QWidget):
         self.more_menu.aboutToShow.connect(self.build_more_menu)
         more.setMenu(self.more_menu)
         btns.addWidget(more)
+        extra = []
         for text, fn in (("Open in default app", lambda: self.path and open_file(self.path)),
                          ("Show in folder", lambda: self.path and show_in_folder(self.path))):
             b = QPushButton(text)
             b.clicked.connect(fn)
             btns.addWidget(b)
+            extra.append(b)
         for b in self.findChildren(QPushButton):
             b.setFocusPolicy(Qt.NoFocus)  # keep the keyboard for browsing and the bars
             b.setAutoDefault(False)
-        lay.addLayout(btns)
+        # (1.66.6) on a narrow window the least needed buttons step aside (they're all under ⋯ or on
+        # a key) instead of making the window wider than the screen
+        self.btn_row = FitRow(btns, drop=extra[::-1] + [self.find_b, self.jewel_b, self.mark_b, self.tag_b])
+        lay.addWidget(self.btn_row)
         self.strip = Filmstrip(self)
         lay.addWidget(self.strip)
         # letter keys: typing in a bar takes priority (the bar keeps the letters)
@@ -572,6 +639,13 @@ class PhotoViewer(ViewerEditMixin, QWidget):
     def build_more_menu(self):
         m = self.more_menu
         m.clear()
+        hidden = [b for b in getattr(self.btn_row, "dropped", []) if b not in self.btn_row.drop[:2]]
+        for b in hidden:                         # (the buttons stepped aside on a narrow window)
+            a = m.addAction(b.text(), b.click)
+            a.setCheckable(b.isCheckable())
+            a.setChecked(b.isChecked())
+        if hidden:
+            m.addSeparator()
         if not self.is_video and not getattr(self, "is_anim", False):
             m.addAction("Photo tools…  (W)", self.open_tools_menu)
         pid, _ = self.photo_id()

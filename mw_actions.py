@@ -970,7 +970,77 @@ class ActionsMixin:
     def dup_cache_valid(self):
         return hasattr(self, "_dups") and getattr(self, "_dup_key", None) == self.dup_key()
 
-    def prune_dups(self, gone, was_valid):
+    def dup_key_after_discard(self, n):
+        """(1.66.6) The duplicates key as it will read once n more photos are marked discarded (it
+        counts them): the pruned sets are then known to be up to date, and aren't worked out all over
+        again in the background - which redrew the whole Duplicates gallery a second later."""
+        key = self.dup_key()
+        try:
+            n, later = n if isinstance(n, tuple) else (n, 0)
+            k = list(key)
+            k[3] = (k[3] or 0) + n                    # (conn, COUNT, phash, discarded, sort_later, …)
+            k[4] = (k[4] or 0) - later
+            key = tuple(k)
+            memo = getattr(self, "_dup_key_memo", None)
+            if memo is not None:
+                self._dup_key_memo = (memo[0], memo[1], key)
+        except Exception:
+            pass
+        return key
+
+    def dupes_drop(self, gone):
+        """(1.66.6) Duplicates: the discarded copies leave the gallery where you are - a set left with
+        one photo goes, the others keep their place (count and Keep label updated) - instead of the
+        whole gallery being rebuilt (a second or two on a big library)."""
+        rows = self.model.rows
+        gone = set(gone)
+        by = {p: d for d in getattr(self, "_dups", []) for p in d["ids"]}
+        sel = sorted(i.row() for i in self.grid.selectionModel().selectedIndexes())
+        groups, cur = [], None
+        for i, r in enumerate(rows):
+            if not r[0] and isinstance(r[2], tuple) and r[2][:1] == ("dup",):
+                cur = [i, []]
+                groups.append(cur)
+            elif cur is not None and r[0]:
+                cur[1].append(i)
+        remove, changed, n = [], {}, 0
+        for h, members in groups:
+            keep = [i for i in members if -rows[i][0] not in gone]
+            if len(keep) < 2:
+                remove += [h] + members
+                continue
+            remove += [i for i in members if i not in keep]
+            n += 1
+            kind = rows[h][1].rsplit("·", 1)[-1].strip()
+            new_h = (0, f"Set {n}  ·  {len(keep)} photos  ·  {kind}", rows[h][2], 1)
+            if new_h != rows[h]:
+                changed[h] = new_h
+            d = by.get(-rows[keep[0]][0])
+            best = d["best"] if d else None
+            for i in keep:
+                lab = rows[i][2] or ""
+                base = lab[len("Keep · "):] if lab.startswith("Keep · ") else lab
+                new = ("Keep · " if -rows[i][0] == best else "") + base
+                if new != lab:
+                    changed[i] = (rows[i][0], rows[i][1], new, rows[i][3])
+        self.model.replace_rows(changed)
+        self.model.remove_rows(remove)
+        rows = self.model.rows
+        if sel and rows:
+            j = min(sel[0] - sum(1 for x in remove if x < sel[0]), len(rows) - 1)
+            j = max(0, j)
+            while j < len(rows) - 1 and not rows[j][0]:
+                j += 1                               # (not onto a set's heading)
+            if rows[j][0]:
+                self.grid.setCurrentIndex(self.model.index(j))
+        nphotos = sum(1 for r in rows if r[0])
+        self.subtitle.setText(f"{n:,} set{'s' if n != 1 else ''} · {nphotos:,} photos. “Keep” marks the best copy "
+                              "(largest picture). D discards a copy; right-click for more.")
+        if not n:
+            self.set_buttons([])
+        self.update_hint()
+
+    def prune_dups(self, gone, was_valid, newly_discarded=None):
         """Photos just discarded (or ruled out of their set): take them out of the duplicate sets
         we already have, instead of working every set out again (the result is the same - a set
         only loses members). Sets left with one photo go; a set whose best copy went gets a new
@@ -1001,7 +1071,17 @@ class ActionsMixin:
             f"SELECT id, path FROM photos WHERE id IN ({','.join('?' * len(out))})", [d["best"] for d in out])) if out else {}
         out.sort(key=lambda d: (-len(d["ids"]), paths.get(d["best"], "")))
         self._dups = out
-        self._dup_key = self.dup_key()
+        self._dup_key = self.dup_key() if newly_discarded is None else self.dup_key_after_discard(newly_discarded)
+
+    def not_yet_discarded(self, photos):
+        if not photos:
+            return (0, 0)
+        q = ",".join("?" * len(photos))
+        # (how much the duplicates key will change: discarded goes up; Sort Later comes off them)
+        n, later = self.conn.execute(
+            f"SELECT TOTAL(CASE WHEN COALESCE(discarded, 0)=0 THEN 1 ELSE 0 END), TOTAL(COALESCE(sort_later, 0)) "
+            f"FROM photos WHERE id IN ({q}) AND error IS NULL", list(photos)).fetchone()
+        return (n, later)
 
     def quick_refresh(self):
         """Show a small change at once (this gallery only); the lists catch up when you pause."""
@@ -1025,9 +1105,14 @@ class ActionsMixin:
         if d:
             ok = self.dup_cache_valid()
             gone = [p for p in d["ids"] if p != pid]
+            fresh = self.not_yet_discarded(gone)
             store.set_photos_discarded(self.conn, gone, True)
-            self.prune_dups(gone, ok)
-            self.quick_refresh()
+            self.prune_dups(gone, ok, fresh)
+            if self.view[0] == "dupes" and ok:
+                self.dupes_drop(gone)
+                self.after_change(regroup=False, defer=True)
+            else:
+                self.quick_refresh()
 
     def not_duplicate(self, pid):
         d = next((d for d in self.dup_sets() if pid in d["ids"]), None)

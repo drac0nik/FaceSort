@@ -308,14 +308,20 @@ class EngineMixin:
         if keys and self.view[0] != "discarded":
             ids, photos = [k for k in keys if k > 0], [-k for k in keys if k < 0]
             ok = self.dup_cache_valid()
+            fresh = self.not_yet_discarded(photos) if photos and not ids else None
             if ids:
                 store.set_discarded(self.conn, ids, True)
             if photos:
                 store.set_photos_discarded(self.conn, photos, True)
             if photos and not ids:
                 # whole photos (Duplicates, folders, albums…): this gallery now, the rest when you pause
-                self.prune_dups(photos, ok)
-                self.quick_refresh()
+                self.prune_dups(photos, ok, fresh)
+                if self.view[0] == "dupes" and ok:
+                    self.flush_history()
+                    self.dupes_drop(photos)               # (1.66.6) in place - no rebuild
+                    self.after_change(regroup=False, defer=True)
+                else:
+                    self.quick_refresh()
                 return
             self.quick_change(regroup=self.view[0] == "person", drop=ids + [-p for p in photos])
 
@@ -647,6 +653,7 @@ class EngineMixin:
             v.open_items(items, real.index(index.row()), self.title.text(), person)
         self.viewer = v
         self.place_details(False)
+        self.stack_page_sizes(v)
         self.main_stack.setCurrentWidget(v)
         for sc in self._main_shortcuts:
             sc.setEnabled(False)          # the viewer's own keys take over
@@ -693,6 +700,20 @@ class EngineMixin:
             if len(sizes) == 2:
                 self.gal_split.setSizes([max(300, sum(sizes) - w), w])
 
+    def stack_page_sizes(self, shown):
+        """(1.66.6) Only the page on show counts toward the window's minimum size. A stack takes the
+        largest of all its pages - so once the viewer had been opened (it's kept, hidden, for next
+        time) the gallery window could never again be smaller than the viewer needed, and a maximized
+        window crept down behind the taskbar."""
+        from PySide6.QtWidgets import QSizePolicy
+        for i in range(self.main_stack.count()):
+            w = self.main_stack.widget(i)
+            if w is shown:
+                w.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+            else:
+                w.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.main_stack.updateGeometry()
+
     def viewer_open(self):
         return self.viewer is not None or getattr(self, "review", None) is not None \
             or QApplication.activeModalWidget() is not None
@@ -707,6 +728,7 @@ class EngineMixin:
         if v.pending_tattoo or v.pending_face:
             v.cancel_tattoo()
         self.viewer = None
+        self.stack_page_sizes(self.main_stack.widget(0))
         self.main_stack.setCurrentIndex(0)          # the viewer stays (hidden) for next time
         self.place_details(True)
         for sc in self._main_shortcuts:

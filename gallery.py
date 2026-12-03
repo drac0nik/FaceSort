@@ -111,6 +111,22 @@ class FaceModel(QAbstractListModel):
         self.rows = rows
         self.endResetModel()
 
+    def replace_rows(self, changed):
+        """{row number: new row}: those tiles redrawn in place (no reload)."""
+        for i, r in changed.items():
+            if 0 <= i < len(self.rows):
+                self.rows[i] = r
+                ix = self.index(i)
+                self.dataChanged.emit(ix, ix)
+
+    def remove_rows(self, numbers):
+        """Take these row numbers out (highest first), keeping the rest as they are."""
+        for i in sorted(set(numbers), reverse=True):
+            if 0 <= i < len(self.rows):
+                self.beginRemoveRows(QModelIndex(), i, i)
+                del self.rows[i]
+                self.endRemoveRows()
+
     def remove_ids(self, ids):
         """Take these tiles out without reloading the whole gallery (quick, keeps your place)."""
         want = set(ids)

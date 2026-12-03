@@ -153,6 +153,23 @@ Import limit (toolbar)
   ready for the next batch. With a limit set, FaceSort doesn't import anything by
   itself when it starts.
 
+1.66.6
+- Fixed (for real this time): the window creeping down behind the taskbar. Once the photo viewer had
+  been opened, the window could never again be smaller than the viewer needed - and the viewer
+  needed about 1350 x 920 (its list of keys alone was 570 high). The viewer is kept, hidden, for
+  next time, so that size stuck for the rest of the session and a maximized window was pushed past
+  the bottom of the screen.
+  - Only the page on show (gallery or viewer) counts now.
+  - The viewer itself fits a smaller screen: its key list scrolls when the window is short, the
+    photo area can be smaller, and on a narrow window the buttons under the photo step aside (Show in
+    folder, Open in default app, Find matches, Mark jewelry / tattoo, Tag person - all under ⋯ or on
+    their key) instead of widening the window.
+  If your window is already too big, un-maximize and maximize it again once.
+- Duplicates: discarding copies (D) no longer pauses. The copies leave the gallery where you are
+  (a set down to one photo goes; the others keep their place, count and Keep label updated) instead
+  of the whole gallery being rebuilt - and the sets aren't worked out all over again a moment later
+  (that redrew everything once more).
+
 1.66.5
 - Dropping folders: once their photos (and other files) have moved into the library, the folders they
   came from are removed when nothing is left in them - sub-folders too. A folder that still holds

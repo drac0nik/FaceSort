@@ -384,7 +384,7 @@ class PhotoCanvas(QWidget):
     def __init__(self, viewer):
         super().__init__()
         self.viewer = viewer
-        self.setMinimumSize(400, 300)
+        self.setMinimumSize(240, 160)          # (1.66.6 was 400 x 300: it set the window's minimum too)
         self.setMouseTracking(True)
         self.hover = None
         self.drag_from = None   # drawing a tattoo box
