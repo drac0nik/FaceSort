@@ -869,7 +869,7 @@ def refresh_stats(conn, force=False):
 
 
 def leader_cluster(E, order, threshold, folder_of=None, bonus=0.0, cancelled=lambda: False, progress=None,
-                   block=256, weights=None):
+                   block=256, weights=None, extra=None):
     """Look-alike grouping, best faces first: each face joins the group whose centre it's most
     similar to (if close enough), else starts a new group; a group's centre is the average of its
     faces. Same result as comparing every face with every group one by one, but done as an
@@ -877,6 +877,7 @@ def leader_cluster(E, order, threshold, folder_of=None, bonus=0.0, cancelled=lam
     and only the few groups that changed inside the block are compared again.
     folder_of / bonus: a small bonus for groups that already hold a face from the same folder.
     weights: how much each face counts in its group's centre (clear faces more than blurry ones).
+    extra: (1.67) per face, how much closer it must be to join a group (heavily retouched faces).
     Returns (group per row (-1 = none), group centres, groups per folder)."""
     n, d = E.shape
     cap = 1024
@@ -912,7 +913,7 @@ def leader_cluster(E, order, threshold, folder_of=None, bonus=0.0, cancelled=lam
                     sims = sims.copy() if not k0 else sims
                     sims[list(in_folder[fo])] += bonus
                 j = int(np.argmax(sims))
-                if sims[j] >= threshold:
+                if sims[j] >= threshold + (float(extra[i]) if extra is not None else 0.0):
                     if fo >= 0:
                         in_folder.setdefault(fo, set()).add(j)
                     sums[j] += e if weights is None else e * weights[i]
@@ -1980,6 +1981,27 @@ def regroup(conn, threshold=0.42, progress=None, cancelled=lambda: False, sync=T
     turn = np.array([max(abs(c[7] or 0) / 45.0, abs(c[8] or 0) / 35.0) for c in cand], dtype=np.float32)
     extra_thr += (SIDE_ON_EXTRA * np.clip(turn - 0.5, 0, 1.5) / 1.5).astype(np.float32)
     weights = (0.25 + 0.75 * clar).astype(np.float32)
+    # (1.67) heavily retouched faces (AI enhancers, beauty filters - they redraw eyes, brows and lips,
+    # so different people come out alike) need a closer, clearer match; hair far from every confirmed
+    # photo of the person suggested counts against that suggestion
+    smooth_extra = np.zeros(len(ids), dtype=np.float32)
+    cand_hair = [None] * len(ids)
+    p_hair = {}
+    try:
+        import looks
+        look = looks.load(conn, [int(x) for x in ids]) if load_settings().get("look_check", True) else {}
+        if look:
+            for i, fid in enumerate(ids):
+                hl = look.get(int(fid))
+                if hl:
+                    cand_hair[i] = hl[0]
+                    if hl[1]:
+                        smooth_extra[i] = looks.SMOOTH_EXTRA * float(hl[1])
+            p_hair = looks.person_hair(conn)
+            conn.commit()
+    except Exception:
+        looks = None
+    extra_thr += smooth_extra
 
     suggestion = np.zeros(len(ids), dtype=np.int64)   # 0 = no suggestion (real ids start at 1)
     strength = np.zeros(len(ids), dtype=np.float32)   # (1.46) how clearly it matches: 50 (just) .. 100
@@ -2055,6 +2077,13 @@ def regroup(conn, threshold=0.42, progress=None, cancelled=lambda: False, sync=T
                 best, second = per_person[:, 0], np.full(sims.shape[0], -1.0, np.float32)
             arg = per_person.argmax(axis=1)
             ex = extra_thr[s:s + sims.shape[0]]
+            if p_hair:
+                # (1.67) the suggested person's hair: far from all their photos -> a closer match is needed
+                for r_ in np.nonzero(best >= match_thr - 0.08)[0]:
+                    h_ = cand_hair[s + r_]
+                    pid_ = int(persons[arg[r_]])
+                    if h_ is not None and pid_ in p_hair:
+                        best[r_] -= looks.hair_penalty(h_, p_hair[pid_])
             hit = (best >= match_thr + ex) & (best - second >= margin + ex / 2)
             suggestion[s:s + sims.shape[0]] = np.where(hit, persons[arg], 0)
             # match strength: how far above the match line, and how clearly ahead of anyone else -
@@ -2098,7 +2127,7 @@ def regroup(conn, threshold=0.42, progress=None, cancelled=lambda: False, sync=T
             if progress:
                 progress(len(E) + done * len(E) // max(1, total), len(E) * 2)
         res, cents, clusters_in_folder = leader_cluster(E, rest, threshold, folder_of, bonus, cancelled, prog,
-                                                        weights=weights)
+                                                        weights=weights, extra=smooth_extra)
         if res is None:
             return
         cluster_of[rest] = res[rest]
@@ -2115,7 +2144,7 @@ def regroup(conn, threshold=0.42, progress=None, cancelled=lambda: False, sync=T
                         if fo >= 0 and clusters_in_folder.get(fo):
                             sims[r, list(clusters_in_folder[fo])] += bonus
                 best = sims.argmax(axis=1)
-                ok = sims[np.arange(len(part)), best] >= threshold
+                ok = sims[np.arange(len(part)), best] >= threshold + smooth_extra[part]
                 cluster_of[part] = np.where(ok, best, cluster_of[part])
                 time.sleep(0)
         # "same person" answers from Quick review keep those faces in one group

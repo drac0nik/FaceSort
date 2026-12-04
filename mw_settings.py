@@ -878,6 +878,15 @@ class SettingsMixin:
             if not dlg.rescan_request:
                 self.refresh_all()
                 return self.start_scan()
+        if new.get("look_check", True) != old.get("look_check", True):     # (1.67) hair & retouching
+            self._looks_dl_tried = False
+            if new.get("look_check", True):
+                QTimer.singleShot(0, self.start_looks)
+            else:
+                w = getattr(self, "looks_worker", None)
+                if w and w.isRunning():
+                    w.stop()
+            self.schedule_regroup()
         if new.get("same_shoot") and not old.get("same_shoot"):
             QTimer.singleShot(0, self.enable_same_shoot)
         elif old.get("same_shoot") and not new.get("same_shoot"):

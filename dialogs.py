@@ -282,6 +282,13 @@ class SettingsDialog(QDialog):
                                  "suggested in\nSmart Groups > Same shoot. Uses two small models from OpenCV (downloaded "
                                  "once, about 140 MB);\neverything runs on this PC.")
         lay.addWidget(self.cb_shoot)
+        self.cb_looks = QCheckBox("Check hair and retouching before suggesting a name")
+        self.cb_looks.setChecked(bool(self.s.get("look_check", True)))
+        self.cb_looks.setToolTip("Faces run through AI enhancers or beauty filters come out alike, so they need a "
+                                 "closer match before\na name is suggested; hair far from every confirmed photo of "
+                                 "that person counts against it too.\nOnly the face and the hair around it are looked "
+                                 "at. One small model (downloaded once, about 53 MB);\neverything runs on this PC.")
+        lay.addWidget(self.cb_looks)
         import face_attrs
         self.cb_details = QCheckBox("Face details: which unnamed faces look male (Smart Groups > Men / Unsure) "
                                     "and which way heads are turned"
@@ -744,6 +751,7 @@ class SettingsDialog(QDialog):
         s["look_sideways"] = self.cb_side.isChecked()
         s["dark_second_look"] = self.cb_dark.isChecked()
         s["same_shoot"] = self.cb_shoot.isChecked()
+        s["look_check"] = self.cb_looks.isChecked()
         s["face_details"] = self.cb_details.isChecked()
         s["content_on"] = self.cb_content.isChecked()
         s["pose_on"] = self.cb_pose.isChecked()

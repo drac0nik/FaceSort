@@ -87,7 +87,7 @@ class EngineMixin:
                           self.start_clip_index, self.start_bodies, self.offer_folder_cleanup,
                           self.offer_dark_look, self.offer_face_details, self.start_face_details,
                           self.start_sex_learning, self.offer_content, self.start_content, self.offer_pose,
-                          self.start_pose]
+                          self.start_pose, self.start_looks]
         self._bg_timer = QTimer(self)
         self._bg_timer.timeout.connect(self.bg_tick)
         # (1.65) updates: asked every time FaceSort starts (a few seconds in, not waiting for the other

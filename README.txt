@@ -153,6 +153,27 @@ Import limit (toolbar)
   ready for the next batch. With a limit set, FaceSort doesn't import anything by
   itself when it starts.
 
+1.67.0
+Hair and retouching: heavily edited faces are no longer matched to the wrong person.
+AI face enhancers and beauty filters (Remini, GFPGAN, CodeFormer, "skin smoothing") redraw eyes,
+brows and lips from a learned "ideal" face, so different people come out sharing the very features
+face recognition relies on. (Three such faces of three different women matched each other at 0.47-
+0.51 - above the line for a suggestion; an ordinary photo of a fourth woman matched them at 0.03-0.17.)
+- Retouching is measured: skin with almost no fine texture next to razor-sharp eyes and lashes. A face
+  read as heavily retouched needs a closer, clearer match before it's suggested as anyone, and before
+  it joins an unnamed group.
+- Hair color is read around each face. A suggestion whose hair is far from every confirmed photo of
+  that person (platinum blonde vs. dark brunette vs. red) needs a closer match too. It's a hint, not a
+  rule - hair gets dyed - and each of a person's own hair colors counts as theirs.
+- Check again for wrong matches gains "Hair unlike their other photos".
+- Only the face and the hair around it are looked at. Bodies are never compared.
+- Runs in the background on faces at least 80 px wide: suggested and unnamed faces first, then up to
+  60 confirmed faces per person (enough to know their hair). Suggestions are worked out again when
+  it's done.
+- Uses one face-parsing model (BiSeNet, about 53 MB, trained on the CelebAMask-HQ research set - fine
+  for personal use), downloaded once; everything runs on this PC.
+- Settings > Faces > "Check hair and retouching before suggesting a name" (on) turns it off.
+
 1.66.6
 - Fixed (for real this time): the window creeping down behind the taskbar. Once the photo viewer had
   been opened, the window could never again be smaller than the viewer needed - and the viewer
@@ -819,7 +840,7 @@ Faster sorting for big imports and collections.
   across as you like, file names under the photos, light or dark. Saved as a PDF or as JPEGs.
 - Videos: click anywhere on the position bar and the video jumps there (you can keep dragging).
   The volume and mute are remembered between videos and the next time FaceSort opens.
-- "Colour" is spelled "Color" everywhere in FaceSort now.
+- "Color" is spelled "Color" everywhere in FaceSort now.
 
 1.52.1
 - Fixed: when two parts of FaceSort opened an older library at the same moment, one could fail

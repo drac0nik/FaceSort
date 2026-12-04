@@ -404,6 +404,44 @@ class JobsMixin:
             "Same-shoot suggestions: couldn't read the photos - " + tb.strip().splitlines()[-1][:160], 15000)))
         self.bodies_worker.start_background(self.settings)
 
+    def start_looks(self):
+        """(1.67) Hair & retouching: read the faces that need it in the background (the model is
+        downloaded first, once); afterwards suggestions are worked out again with the readings.
+        Settings > Faces turns it off."""
+        if getattr(self, "_closing", False) or not self.settings.get("look_check", True):
+            return
+        import looks
+        if not looks.available():
+            if getattr(self, "_looks_dl_tried", False):
+                return
+            self._looks_dl_tried = True
+            w = bg_job(self.settings, jobfuncs.looks_download_job, priority=helpers.SOON)
+            w.progress.connect(lambda d, t, m: self.statusBar().showMessage(m, 4000))
+            w.ok.connect(lambda ok: ok and QTimer.singleShot(2000, self.start_looks))
+            w.failed.connect(lambda tb: log("hair & retouching model: couldn't download - " + tb.strip().splitlines()[-1]))
+            self.looks_dl_worker = w
+            w.start_background(self.settings)
+            return
+        w = getattr(self, "looks_worker", None)
+        if w and w.isRunning():
+            return
+        try:
+            if not looks.todo(self.conn, limit=1):
+                return
+            self.conn.commit()
+        except Exception:
+            return
+        self.looks_worker = bg_job(self.settings, jobfuncs.looks_job, role="gpu")
+        self.looks_worker.progress.connect(lambda d, t, m: self.statusBar().showMessage(m, 4000))
+
+        def done(n):
+            if n:
+                log(f"hair & retouching: read {n:,} faces")
+                self.schedule_regroup()               # suggestions again, with the readings
+        self.looks_worker.ok.connect(done)
+        self.looks_worker.failed.connect(lambda tb: log(tb))
+        self.looks_worker.start_background(self.settings)
+
     def start_stats(self):
         w = getattr(self, "stats_worker", None)
         if w and w.isRunning():
@@ -612,6 +650,7 @@ class JobsMixin:
                 QTimer.singleShot(6000, self.start_bodies)     # ... and the people in them (same shoot)
             QTimer.singleShot(3000, self.start_face_details)   # men / unsure and head angle for new faces
             QTimer.singleShot(4000, self.start_content)        # what's in the new photos
+            QTimer.singleShot(5000, self.start_looks)          # (1.67) hair & retouching of the new faces
         nxt = getattr(self, "_after_dupes", None)
         if name == "dupes" and nxt:
             self._after_dupes = None

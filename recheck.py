@@ -12,7 +12,7 @@ import numpy as np
 import store
 
 REASONS = [("other", "Looks more like someone else"), ("twice", "Two of them in one photo"),
-           ("weak", "Weak match"), ("odd", "Unusual for them")]
+           ("weak", "Weak match"), ("hair", "Hair unlike their other photos"), ("odd", "Unusual for them")]
 MARGIN = 0.03          # closer to someone else by at least this much
 TOP_K = 5              # a face is compared with its closest few, not the whole set (people change)
 
@@ -73,6 +73,13 @@ def check(conn, threshold, person_ids=None, photo_ids=None):
     others = [p for p in ref]
     cents = _unit(np.stack([ref[p][1].mean(axis=0) for p in others])) if others else None
 
+    # (1.67) hair: a face whose hair is far from every other confirmed photo of the person
+    try:
+        import looks
+        look = looks.load(conn) if store.load_settings().get("look_check", True) else {}
+        p_hair = looks.person_hair(conn) if look else {}
+    except Exception:
+        look, p_hair = {}, {}
     out = []
     for pid in targets:
         faces = by_person.get(pid, [])
@@ -129,10 +136,21 @@ def check(conn, threshold, person_ids=None, photo_ids=None):
                 out.append((fid, pid, "twice", "twice in one photo", 1.5, None))
             elif o is not None and o < threshold:
                 out.append((fid, pid, "weak", f"{max(0, round(o * 100))}% alike", 1 + threshold - o, None))
+            elif look.get(fid) and look[fid][0] is not None and pid in p_hair and \
+                    len(_others(p_hair[pid], look[fid][0])) >= 3 and \
+                    looks.hair_penalty(look[fid][0], _others(p_hair[pid], look[fid][0])) >= looks.HAIR_PENALTY * 0.66:
+                out.append((fid, pid, "hair", "hair unlike their other photos", 0.8, None))
             elif o is not None and typical.size >= 8 and mad > 0 and o < med - 3.5 * mad:
                 out.append((fid, pid, "odd", "unusual for them", 0.5 + (med - o), None))
     out.sort(key=lambda r: -r[4])
     return out
+
+
+def _others(refs, hair):
+    """The person's hair colors without this face's own (it's among them if it's confirmed)."""
+    d = np.abs(refs - np.asarray(hair, np.float32)).sum(axis=1)
+    keep = d > 1e-3
+    return refs[keep] if keep.sum() >= 1 else refs[:0]
 
 
 def still_doubtful(conn, results):
