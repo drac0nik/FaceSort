@@ -82,6 +82,7 @@ REF_MAX_SMOOTH = 0.7       # (1.69) ...and less retouched than this (looks.py's 
 REF_CAP = 300              # examples per person at most, picked for variety
 SAME_PHOTO_EXTRA = 0.10    # (1.69) two faces on one photo need this much closer a match to be grouped
 COLLAGE_BONUS = 0.06       # ...but on a collage this much less (repeats of one person)
+MERGE_EXTRA = -0.03        # (1.70) groups whose faces are, on average, this close to the match line are joined (tested on look-alikes)
 MMAP_BYTES = 1 << 30      # up to 1 GB of the library file read through memory-mapping
 SIDE_ON_EXTRA = 0.05      # a face turned fully side-on needs a match this much closer (head angle, 1.42)
 LOW_CLARITY_EXTRA = 0.06   # a completely unclear face needs a match this much closer to be suggested
@@ -956,6 +957,60 @@ def leader_cluster(E, order, threshold, folder_of=None, bonus=0.0, cancelled=lam
             k += 1
         time.sleep(0)                                         # let the window breathe
     return cluster_of, cents[:k], in_folder
+
+
+def merge_groups(E, cluster_of, rows, threshold, photo_of=None, collage=None, weights=None, extra=None, rounds=3):
+    """(1.70) A second look at the look-alike groups: one person is often split over two groups (the
+    leader clustering decides face by face, in order). Two groups are joined when they're each
+    other's closest group and their faces are, on average, as alike across the two groups as a match
+    needs (the average over every pair of faces: it doesn't grow with the groups' sizes the way
+    their centres' likeness does). Retouched faces (extra) need it closer, as everywhere. Two groups
+    holding faces from the same ordinary photo are never joined (on a collage they may be).
+    Returns the new group per row."""
+    out = cluster_of.copy()
+    rows = np.asarray(rows, dtype=np.int64)
+    for _ in range(rounds):
+        rs = rows[out[rows] >= 0]
+        if not len(rs):
+            break
+        groups, inv = np.unique(out[rs], return_inverse=True)
+        if len(groups) < 2:
+            break
+        w = weights[rs].astype(np.float32) if weights is not None else np.ones(len(rs), np.float32)
+        S = np.zeros((len(groups), E.shape[1]), dtype=np.float32)
+        np.add.at(S, inv, E[rs] * w[:, None])
+        W = np.bincount(inv, weights=w, minlength=len(groups)).astype(np.float32)
+        ext = np.zeros(len(groups), np.float32)
+        if extra is not None:
+            ext = (np.bincount(inv, weights=extra[rs], minlength=len(groups)) /
+                   np.bincount(inv, minlength=len(groups))).astype(np.float32)
+        photos_of = {}
+        if photo_of is not None:
+            for r, g in zip(rs, inv):
+                if collage is None or not collage[r]:
+                    photos_of.setdefault(int(g), set()).add(int(photo_of[r]))
+        nearest = np.empty(len(groups), dtype=np.int64)
+        best = np.empty(len(groups), dtype=np.float32)
+        for s0 in range(0, len(groups), 2048):
+            M = (S[s0:s0 + 2048] @ S.T) / np.outer(W[s0:s0 + 2048], W)     # average pair likeness
+            M[np.arange(M.shape[0]), np.arange(s0, s0 + M.shape[0])] = -2
+            nearest[s0:s0 + 2048] = M.argmax(axis=1)
+            best[s0:s0 + 2048] = M.max(axis=1)
+        joined = {}
+        for g in range(len(groups)):
+            h = int(nearest[g])
+            if h <= g or nearest[h] != g or best[g] < threshold + MERGE_EXTRA + (ext[g] + ext[h]) / 2:
+                continue
+            if photos_of.get(g, set()) & photos_of.get(h, set()):
+                continue                                  # the same photo: two people
+            joined[h] = g
+        if not joined:
+            break
+        new = groups.copy()
+        for h, g in joined.items():
+            new[h] = groups[g]
+        out[rs] = new[inv]
+    return out
 
 
 def _leader_groups(E, order, threshold):
@@ -1887,6 +1942,75 @@ def name_hints(conn, face_ids, col_of_person):
     return np.array(rows, dtype=np.int64), np.array(cols, dtype=np.int64)
 
 
+SHOOT_BONUS = 0.03          # (1.70) a clear face from a shoot where someone is confirmed: this much closer to them
+SHOOT_HOURS = 3.0           # a shoot: photos in the same folder taken within this many hours...
+SHOOT_MIN_PHOTOS = 2        # ...where the person is confirmed on at least this many other photos...
+SHOOT_MAX_PEOPLE = 3        # ...and at most this many people are confirmed (a party is no evidence)
+
+
+def shoot_hints(conn, face_ids, col_of_person):
+    """(1.70) Shoot evidence, (rows, cols) like name_hints: faces (by position in face_ids) on a photo
+    from the same shoot - same folder, taken within SHOOT_HOURS, or both undated in a folder that isn't
+    a dumping ground - as at least SHOOT_MIN_PHOTOS other photos where someone is confirmed, in a shoot
+    of at most SHOOT_MAX_PEOPLE named people. Only the face itself is ever compared; the shoot just
+    leans a borderline match toward who was there (and away from a look-alike who wasn't)."""
+    import bisect
+    import numpy as np
+    empty = (np.array([], dtype=np.int64), np.array([], dtype=np.int64))
+    if not len(face_ids) or not col_of_person:
+        return empty
+    by_folder = {}                       # folder -> [(taken or None, photo, person)]
+    for path, taken, ph, person in conn.execute(
+            """SELECT p.path, p.taken, p.id, f.person_id FROM faces f JOIN photos p ON p.id=f.photo_id
+               WHERE f.confirmed=1 AND f.person_id IS NOT NULL AND f.ignored=0"""):
+        if person in col_of_person:
+            by_folder.setdefault(os.path.dirname(path), []).append((taken, ph, person))
+    if not by_folder:
+        return empty
+    dated, undated, folder_size = {}, {}, {}
+    for d, items in by_folder.items():
+        dd = sorted((t_, ph, pe) for t_, ph, pe in items if t_ is not None)
+        dated[d] = ([x[0] for x in dd], dd)
+        undated[d] = [(ph, pe) for t_, ph, pe in items if t_ is None]
+    rows, cols = [], []
+    ids = [int(x) for x in face_ids]
+    pos = {f: i for i, f in enumerate(ids)}
+    span = SHOOT_HOURS * 3600
+    for k in range(0, len(ids), 900):
+        chunk = ids[k:k + 900]
+        for fid, path, taken, ph in conn.execute(
+                f"""SELECT f.id, p.path, p.taken, p.id FROM faces f JOIN photos p ON p.id=f.photo_id
+                    WHERE f.id IN ({','.join('?' * len(chunk))})""", chunk):
+            d = os.path.dirname(path)
+            if d not in by_folder:
+                continue
+            if taken is not None:
+                times, items = dated[d]
+                lo, hi = bisect.bisect_left(times, taken - span), bisect.bisect_right(times, taken + span)
+                near = [(p_, pe) for _t, p_, pe in items[lo:hi]]
+            else:
+                if is_generic_folder(os.path.basename(d)):
+                    continue
+                if d not in folder_size:
+                    folder_size[d] = conn.execute("SELECT COUNT(*) FROM photos WHERE path LIKE ? || '%'",
+                                                  (os.path.join(d, ""),)).fetchone()[0]
+                if folder_size[d] > FOLDER_HINT_MAX_FACES:
+                    continue
+                near = undated[d]
+            photos_of = {}
+            for p_, pe in near:
+                if p_ != ph:
+                    photos_of.setdefault(pe, set()).add(p_)
+            if not photos_of or len(photos_of) > SHOOT_MAX_PEOPLE:
+                continue
+            for pe, phs in photos_of.items():
+                if len(phs) >= SHOOT_MIN_PHOTOS:
+                    rows.append(pos[fid])
+                    cols.append(col_of_person[pe])
+    conn.commit()
+    return np.array(rows, dtype=np.int64), np.array(cols, dtype=np.int64)
+
+
 def regroup(conn, threshold=0.42, progress=None, cancelled=lambda: False, sync=True):
     """1) Suggest a name for unknown faces that clearly match someone you've named.
        2) Cluster the rest into unnamed groups of look-alike faces."""
@@ -2081,6 +2205,8 @@ def regroup(conn, threshold=0.42, progress=None, cancelled=lambda: False, sync=T
         rej_rows, rej_cols = np.array(rej_rows, dtype=np.int64), np.array(rej_cols, dtype=np.int64)
         # (1.59) a folder named after someone ("Anna Reyes 2019"): faces in it lean toward them
         hint_rows, hint_cols = name_hints(conn, ids, {p: j for p, j in col_of.items() if p > 0})
+        shoot_rows, shoot_cols = (shoot_hints(conn, ids, {p: j for p, j in col_of.items() if p > 0})
+                                  if load_settings().get("folder_hints", True) else (np.array([], np.int64),) * 2)
         col_person = np.repeat(np.arange(len(persons)), counts_p)   # reference column -> person
         is_big = counts_p > 3
         small = np.where(counts_p <= 3)[0]              # people with 1-3 reference faces: all at once
@@ -2124,6 +2250,13 @@ def regroup(conn, threshold=0.42, progress=None, cancelled=lambda: False, sync=T
                 m = (hint_rows >= s) & (hint_rows < s + sims.shape[0])
                 hr, hc = hint_rows[m] - s, hint_cols[m]
                 per_person[hr, hc] = np.where(per_person[hr, hc] > -1, per_person[hr, hc] + NAME_HINT_BONUS,
+                                              per_person[hr, hc])
+            if len(shoot_rows):                        # (1.70) shoot evidence
+                m = (shoot_rows >= s) & (shoot_rows < s + sims.shape[0])
+                hr, hc = shoot_rows[m] - s, shoot_cols[m]
+                # (a blurry face gets less of it: that's where wrong suggestions come from)
+                per_person[hr, hc] = np.where(per_person[hr, hc] > -1,
+                                              per_person[hr, hc] + SHOOT_BONUS * clar[shoot_rows[m]],
                                               per_person[hr, hc])
             if len(rej_rows):
                 m = (rej_rows >= s) & (rej_rows < s + sims.shape[0])
@@ -2284,6 +2417,9 @@ def regroup(conn, threshold=0.42, progress=None, cancelled=lambda: False, sync=T
                 for i in rest:
                     if cluster_of[i] >= 0:
                         cluster_of[i] = find(int(cluster_of[i]))
+        # (1.70) one person split over several groups: groups that are each other's closest match
+        # are joined (never two that share an ordinary photo)
+        cluster_of = merge_groups(E, cluster_of, rest, threshold, photo_of, in_collage, weights, smooth_extra)
         # groups of one are just "unknown faces"
         uniq, cnt = np.unique(cluster_of[rest], return_counts=True)
         singles = set(uniq[cnt < 2].tolist())

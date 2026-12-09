@@ -311,6 +311,9 @@ class HQFaceEngine:
             for code in (cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE):
                 turned = cv2.rotate(img.bgr, code)
                 cands += [(f, turned, code) for f in self.detect(turned)]
+            if not cands:                    # (1.70) upside down (someone lying back, a flipped scan)
+                turned = cv2.rotate(img.bgr, cv2.ROTATE_180)
+                cands += [(f, turned, cv2.ROTATE_180) for f in self.detect(turned)]
         cands.sort(key=lambda c: -float(c[0][14]))
         found, boxes = [], []
         for f, work, rot in cands:

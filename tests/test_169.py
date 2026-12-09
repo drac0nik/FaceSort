@@ -257,7 +257,6 @@ def test_collage_job_and_cleanup(tmp_path, monkeypatch):
 
 def test_collage_menu_and_history(window, qapp):
     import history
-    from PySide6.QtWidgets import QMenu
     w = window
     c = w.conn
     pid = c.execute("SELECT photo_id FROM faces GROUP BY photo_id HAVING COUNT(*) >= 1 LIMIT 1").fetchone()[0]

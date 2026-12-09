@@ -153,6 +153,25 @@ Import limit (toolbar)
   ready for the next batch. With a limit set, FaceSort doesn't import anything by
   itself when it starts.
 
+1.70.0
+Fewer split groups, longer videos, upside-down faces, shoot evidence.
+- Unnamed groups: one person is often split over two or more groups. Groups that are each other's
+  closest match, whose faces are on average as alike as a match needs, are now joined. Two groups
+  with faces on the same ordinary photo are never joined (on a collage they can be), and groups of
+  heavily retouched faces need a closer match, as everywhere. (Tested on look-alike pairs: about a
+  third fewer split groups, and no two people joined that weren't together before.)
+- Videos: instead of 7 fixed frames, longer videos get a frame about every 12 seconds (up to 28), each
+  skipping to a moment later when the frame is dark or blurry, so a brief clear shot in a long clip
+  isn't missed. Short videos are looked at as before. Videos already in the library keep their faces
+  (right-click > Rescan to look at one again).
+- Upside-down faces (someone lying back, a scan the wrong way up) are now found: when nothing is found
+  upright or turned sideways, the photo is also tried upside down.
+- Shoot evidence: a face on a photo from the same shoot - same folder, taken within 3 hours (or both
+  undated, in a folder that isn't a dumping ground like Downloads) - as at least 2 other photos where
+  someone is confirmed leans a borderline match on a clear face toward them, and away from a look-alike who wasn't
+  there. Only the face itself is compared; a shoot with more than 3 named people (a party) counts for
+  nothing. It's part of Settings > Tagging > "Use my photo folders as hints".
+
 1.69.0
 Collages, quicker scanning, better reference faces.
 Collages - photos made of several pictures (panels, a grid, a before / after):

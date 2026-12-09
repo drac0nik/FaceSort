@@ -100,7 +100,19 @@ VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".wmv", ".webm", ".3gp", "
               ".flv", ".f4v", ".asf", ".rm", ".rmvb", ".vob", ".divx", ".xvid", ".ogv", ".ogm", ".dv", ".m1v",
               ".m2v", ".mpe", ".mod", ".tod", ".3g2", ".qt", ".ts", ".amv"}
 VIDEO_FRAMES = 7          # frames looked at per video, spread through it
-VIDEO_SPOTS = (0.08, 0.22, 0.36, 0.50, 0.64, 0.78, 0.92)
+VIDEO_SPOTS = (0.08, 0.22, 0.36, 0.50, 0.64, 0.78, 0.92)    # short videos (under VIDEO_EVERY_S x 7)
+VIDEO_EVERY_S = 12.0     # (1.70) longer videos: a frame about this often...
+VIDEO_MAX_FRAMES = 28    # ...up to this many
+
+
+def video_spots(duration):
+    """Where to look in a video (fractions of its length): 7 spots, or one about every VIDEO_EVERY_S
+    seconds for longer ones (at most VIDEO_MAX_FRAMES), so a brief clear shot in a long clip isn't missed."""
+    k = int(round((duration or 0) / VIDEO_EVERY_S))
+    if k <= len(VIDEO_SPOTS):
+        return VIDEO_SPOTS
+    k = min(k, VIDEO_MAX_FRAMES)
+    return tuple(round((i + 0.5) / k, 4) for i in range(k))
 
 
 def is_video(path):
@@ -700,7 +712,7 @@ def low_light_yuv(Y, U, V, strength=1, level=None, fast=False):
     return rgb
 
 
-def video_frames(path, max_side=MAX_SIDE, spots=VIDEO_SPOTS):
+def video_frames(path, max_side=MAX_SIDE, spots=None):
     """Frames spread through the video: [(seconds, bgr)], skipping dark or blurry ones
     (the next frames are tried instead). Very dark frames are brightened (low-light recovery)
     so faces in them can still be found. Returns (frames, width, height, duration)."""
@@ -709,6 +721,8 @@ def video_frames(path, max_side=MAX_SIDE, spots=VIDEO_SPOTS):
     try:
         W, H, fps, n = src.W, src.H, src.fps, src.n
         out = []
+        if spots is None:
+            spots = video_spots(n / fps if n > 0 and fps else 0)
         if n > 0 and fps:
             for frac in spots:
                 target = int(n * frac)
@@ -1183,6 +1197,9 @@ class FaceEngine:
             for code in (cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE):
                 turned = cv2.rotate(img.bgr, code)
                 cands += [(f, turned, code) for f in self.detect(turned)]
+            if not cands:                    # (1.70) upside down (someone lying back, a flipped scan)
+                turned = cv2.rotate(img.bgr, cv2.ROTATE_180)
+                cands += [(f, turned, cv2.ROTATE_180) for f in self.detect(turned)]
         cands.sort(key=lambda c: -float(c[0][14]))
         found, boxes = [], []
         for f, work, rot in cands:
@@ -1256,7 +1273,9 @@ def _iou_px(a, b):
 
 
 def _unrotate_box(x, y, w, h, code, W, H):
-    """Map a box found in a 90°-turned copy back onto the original (W x H) image."""
+    """Map a box found in a turned copy back onto the original (W x H) image."""
+    if code == cv2.ROTATE_180:               # (1.70) original (u,v) -> turned (W-1-u, H-1-v)
+        return W - x - w, H - y - h, w, h
     if code == cv2.ROTATE_90_CLOCKWISE:      # original (u,v) -> turned (H-1-v, u)
         return y, H - x - w, h, w
     return W - y - h, x, h, w                 # counter-clockwise: (u,v) -> (v, W-1-u)

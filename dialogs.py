@@ -533,6 +533,9 @@ class SettingsDialog(QDialog):
         heading("Grouping and suggestions", lay)
         self.cb_folders = QCheckBox("Use my photo folders as hints (a folder often holds the same person: "
                                     "its faces group together more easily, and its name is suggested)")
+        self.cb_folders.setToolTip("(1.70) Also shoot evidence: a borderline match leans toward someone confirmed "
+                                   "on other photos of the same shoot\n(same folder, taken within 3 hours). "
+                                   "Only the face itself is compared.")
         self.cb_folders.setChecked(self.s.get("folder_hints", True))
         lay.addWidget(self.cb_folders)
         heading("Generic names", lay)
