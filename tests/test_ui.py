@@ -176,7 +176,7 @@ def test_backups_tab(window, qapp, tmp_path, monkeypatch):
     w = window
     w.settings["backup_folder"] = str(tmp_path / "bk")
     d = SettingsDialog(w, w.settings)
-    assert d.tabs.tabText(d.tabs.count() - 1) == "Backups"
+    assert [d.tabs.tabText(i) for i in range(d.tabs.count())][-2:] == ["Backups", "Plugins"]
     page = d.backups_page
     page.freq.setCurrentIndex(page.freq.findData("weekly"))
     page.keep.setValue(4)

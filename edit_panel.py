@@ -385,6 +385,17 @@ class EditPanel(QWidget):
             sec.add(b)
         bl.addWidget(sec)
         self.fix_sec = sec
+        # (1.68) filters added by plugins
+        self.fx_sec = Section("Plugin filters", open_=False)
+        self.fx_host = QWidget()
+        self.fx_lay = QVBoxLayout(self.fx_host)
+        self.fx_lay.setContentsMargins(0, 0, 0, 0)
+        self.fx_lay.setSpacing(4)
+        self.fx_sec.add(self.fx_host)
+        bl.addWidget(self.fx_sec)
+        self.fx_gen = -1
+        self.fx_rows = {}                          # filter id -> (check box, {key: control}, box of controls, filter)
+        self.refresh_plugins()
         bl.addStretch()
         # bottom
         bot = QHBoxLayout()
@@ -455,6 +466,111 @@ class EditPanel(QWidget):
                     "speed": float(self.gif_speed.currentData()), "reverse": self.gif_rev.isChecked(),
                     "bounce": self.gif_bounce.isChecked()}
         self.gif_changed.emit()
+
+    # ---------------------------------------------------------------- plugin filters (1.68)
+    def refresh_plugins(self, force=False):
+        """One row per plugin filter: a tick box to use it, and its controls under it."""
+        try:
+            import plugins
+        except Exception:
+            self.fx_sec.setVisible(False)
+            return
+        if plugins.generation == self.fx_gen and not force:
+            return
+        self.fx_gen = plugins.generation
+        while self.fx_lay.count():
+            w = self.fx_lay.takeAt(0).widget()
+            if w is not None:
+                w.deleteLater()
+        self.fx_rows = {}
+        fl = plugins.filters()
+        self.fx_sec.setVisible(bool(fl))
+        for f in fl:
+            cb = QCheckBox(f.name)
+            cb.setToolTip((f.description + "\n" if f.description else "") + f"From the plugin “{f.plugin.name}”")
+            self.fx_lay.addWidget(cb)
+            box = QWidget()
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(18, 0, 0, 4)
+            bl.setSpacing(2)
+            ctl = {}
+            for c in f.params:
+                if c.kind == "slider":
+                    step = c.step if c.step < 1 else 1
+                    w = SliderRow(c.label, c.min, c.max,
+                                  (lambda v: f"{v:.0f}") if step >= 1 else (lambda v: f"{v:g}"), step)
+                    w.set_value(c.default, quiet=True)
+                    w.slider.mouseDoubleClickEvent = lambda e, w=w, d=c.default: (w.set_value(d), w.released.emit())
+                    w.moved.connect(lambda fid=f.id, k=c.key, w=w: self._fx_set(fid, k, w.value()))
+                    w.released.connect(self.committed.emit)
+                elif c.kind == "check":
+                    w = QCheckBox(c.label)
+                    w.setChecked(c.default)
+                    w.toggled.connect(lambda on, fid=f.id, k=c.key: (self._fx_set(fid, k, on), self.committed.emit()))
+                else:
+                    w = QComboBox()
+                    w.addItems(c.options)
+                    w.setCurrentText(c.default)
+                    w.currentTextChanged.connect(
+                        lambda v, fid=f.id, k=c.key: (self._fx_set(fid, k, v), self.committed.emit()))
+                    lab = QLabel(c.label)
+                    bl.addWidget(lab)
+                bl.addWidget(w)
+                ctl[c.key] = w
+            box.setEnabled(False)
+            self.fx_lay.addWidget(box)
+            cb.toggled.connect(lambda on, fid=f.id: self._fx_toggle(fid, on))
+            self.fx_rows[f.id] = (cb, ctl, box, f)
+        self._fx_sync()
+
+    def _fx_values(self, fid):
+        cb, ctl, box, f = self.fx_rows[fid]
+        vals = {}
+        for c in f.params:
+            w = ctl[c.key]
+            vals[c.key] = w.value() if c.kind == "slider" else (w.isChecked() if c.kind == "check" else w.currentText())
+        return f.clean(vals)
+
+    def _fx_toggle(self, fid, on):
+        if self._quiet:
+            return
+        fx = dict(self.p.get("fx") or {})       # (a new dict every time: Undo keeps the old one)
+        if on:
+            fx[fid] = self._fx_values(fid)
+        else:
+            fx.pop(fid, None)
+        self.fx_rows[fid][2].setEnabled(on)
+        self.p["fx"] = fx or None
+        self.changed.emit()
+        self.committed.emit()
+
+    def _fx_set(self, fid, key, v):
+        if self._quiet or fid not in (self.p.get("fx") or {}):
+            return
+        fx = dict(self.p["fx"])
+        fx[fid] = dict(fx[fid], **{key: v})
+        self.p["fx"] = fx
+        self.changed.emit()
+
+    def _fx_sync(self):
+        fx = self.p.get("fx") or {}
+        quiet, self._quiet = self._quiet, True
+        for fid, (cb, ctl, box, f) in self.fx_rows.items():
+            on = fid in fx
+            cb.setChecked(on)
+            box.setEnabled(on)
+            vals = f.clean(fx.get(fid)) if on else f.defaults()
+            for c in f.params:
+                w = ctl[c.key]
+                w.blockSignals(True)
+                if c.kind == "slider":
+                    w.set_value(vals[c.key], quiet=True)
+                elif c.kind == "check":
+                    w.setChecked(vals[c.key])
+                else:
+                    w.setCurrentText(vals[c.key])
+                w.blockSignals(False)
+        self._quiet = quiet
 
     # ---------------------------------------------------------------- values
     def _set(self, key, v):
@@ -595,6 +711,7 @@ class EditPanel(QWidget):
         else:
             self.pop_label.setText("")
         self._quiet = False
+        self._fx_sync()
 
 
 class AutoLight:

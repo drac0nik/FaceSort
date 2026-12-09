@@ -153,6 +153,24 @@ Import limit (toolbar)
   ready for the next batch. With a limit set, FaceSort doesn't import anything by
   itself when it starts.
 
+1.68.0
+Plugins: add your own edit filters and right-click commands, or ones other people share.
+- Settings > Plugins: tick "Allow plugins" (they stay off until you do), then turn each plugin on or
+  off, install one (Install… takes a .py file or a .zip), remove one, or Reload after changing one -
+  no restart needed. Picking a plugin shows what it adds and, if it failed, why.
+- A plugin is one .py file (or a folder, when it needs more files) in the plugins folder. A PLUGIN
+  block at the top says what it is; FaceSort reads that without running the plugin.
+- Edit filters appear in the photo editor's new "Plugin filters" section, with their own sliders,
+  tick boxes and lists. Undo, Hold to compare and Save copy work with them as with everything else.
+- Commands appear under Plugins in the right-click menu for photos, for a person and for a folder.
+  Long ones run in the background with a progress window and Cancel.
+- A plugin that fails is switched off for the session and its error is shown in Settings > Plugins
+  and written to the log. Hold Shift while FaceSort starts to start without any plugins.
+- "Add sample plugins" adds three to try or copy: Duotone and film grain (filters), File lists (copy
+  paths, save a CSV of the files with who's in them) and Checksums (a background command).
+- "How to write a plugin" opens PLUGINS.txt, the full guide (also in the FaceSort folder).
+- A plugin is a program with the same rights as FaceSort: only add plugins from people you trust.
+
 1.67.0
 Hair and retouching: heavily edited faces are no longer matched to the wrong person.
 AI face enhancers and beauty filters (Remini, GFPGAN, CodeFormer, "skin smoothing") redraw eyes,

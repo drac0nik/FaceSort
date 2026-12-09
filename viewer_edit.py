@@ -105,6 +105,7 @@ class ViewerEditMixin:
             return
         self.slideshow.stop()
         self.ed_gif = None
+        self.ed_panel.refresh_plugins()               # (1.68) plugins reloaded since last time
         if getattr(self, "is_anim", False) and self.movie is not None:
             return self.enter_gif_edit()
         self.ed_panel.set_gif(None)
@@ -262,9 +263,7 @@ class ViewerEditMixin:
 
         def work():
             geo = photoedit.geometry(base, p, crop=crop)
-            out = photoedit.tone_color(geo, p)
-            if p.get("noise") or p.get("sharpen"):
-                out = photoedit.detail(out, p, scale=max(0.3, max(out.shape[:2]) / 1600))
+            out = photoedit.finish(photoedit.tone_color(geo, p), p, preview=True)
             return geo, out
         self.ed_render.submit(self.ed_token, work)
 

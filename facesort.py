@@ -1528,6 +1528,13 @@ def main():
     except Exception as e:
         QMessageBox.critical(None, "FaceSort", f"Couldn't load the face recognition models:\n{e}")
         return 1
+    try:                                      # (1.68) plugins; none with Shift held (safe mode)
+        import plugins
+        from PySide6.QtGui import QGuiApplication
+        safe = bool(QGuiApplication.queryKeyboardModifiers() & Qt.ShiftModifier)
+        plugins.load_all(store.load_settings(), safe=safe)
+    except Exception as e:
+        log(f"plugins: {e}")
     win = MainWindow()
     win.show()
     code = app.exec()

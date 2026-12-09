@@ -18,6 +18,7 @@ SECTIONS = [
     ("edit", "Edit", [r"^Turn", r"^Make a JPEG", r"^Make a low light", r"^Content", r"^Safe", r"^Not AI - take off"]),
     ("files", "Files", [r"^Copy address", r"^Copy path", r"^Rename", r"^Export", r"^Contact sheet", r"^Rescan", r"^Make a 12-shot", r"^Save the best",
                         r"^Leave out of duplicate", r"^Check for duplicates"]),
+    ("plugins", "Plugins", [r"^Plugins$"]),
     ("open", "Open", [r"^Open in browser", r"^Play video", r"^Open photo", r"^Open window to this image", r"^Show in folder"]),
 ]
 

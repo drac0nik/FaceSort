@@ -830,6 +830,8 @@ class SettingsMixin:
             self.conn.executemany("DELETE FROM photos WHERE path=?", [(f,) for f in gone_files])
             self.conn.commit()
         self.settings = new
+        if any(new.get(k) != old.get(k) for k in ("plugins_allowed", "plugins_off")):   # (1.68)
+            QTimer.singleShot(0, self.reload_plugins)
         self.a_scan_videos.setVisible(new.get("video_mode", "after") == "separate")
         store.save_settings(new)
         if new.get("use_gpu") != old.get("use_gpu"):
@@ -997,3 +999,18 @@ class SettingsMixin:
         box.setTextFormat(Qt.RichText)
         box.setText(HELP + f"<p style='color:gray'>FaceSort {APP_VERSION}</p>")
         box.exec()
+
+    # ---------------------------------------------------------------- plugins (1.68)
+    def reload_plugins(self):
+        import plugins
+        plugins.load_all(self.settings, safe=plugins.safe_mode)
+        self.plugins_reloaded()
+
+    def plugins_reloaded(self):
+        """Plugins were loaded again (or one failed): the editor rebuilds its filters next time."""
+        import plugins
+        on = [p for p in plugins.all_plugins() if p.status == "on"]
+        bad = [p for p in plugins.all_plugins() if p.status == "error"]
+        msg = f"Plugins: {len(on)} on" + (f", {len(bad)} failed (see Settings > Plugins)" if bad else "")
+        self.statusBar().showMessage(msg, 8000)
+

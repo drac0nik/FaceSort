@@ -1,0 +1,248 @@
+WRITING A FACESORT PLUGIN
+=========================
+(plugin API 1 - FaceSort 1.68 and later)
+
+A plugin adds things to FaceSort without changing FaceSort itself:
+  - edit filters: new looks in the photo editor's "Plugin filters" section
+  - commands: new entries in the right-click menu (Plugins submenu) for photos, people and folders
+
+Plugins are written in Python 3. FaceSort carries its own Python, so nothing needs installing.
+
+
+1. THE SHORT VERSION
+--------------------
+Save this as  warm_glow.py  in the plugins folder (Settings > Plugins > Open plugins folder):
+
+    PLUGIN = {
+        "id": "warm-glow",
+        "name": "Warm glow",
+        "version": "1.0",
+        "author": "Your name",
+        "description": "A soft warm glow.",
+        "api": 1,
+    }
+
+    import numpy as np
+    from facesort_plugin import edit_filter, Slider
+
+    @edit_filter("Warm glow", params=[Slider("amount", "Amount", 0, 100, 40)])
+    def warm_glow(rgb, params, ctx):
+        a = params["amount"] / 100
+        out = rgb.astype(np.float32)
+        out[..., 0] *= 1 + 0.25 * a          # more red
+        out[..., 2] *= 1 - 0.15 * a          # less blue
+        return out
+
+Then in Settings > Plugins: tick "Allow plugins" (once), press Reload, and open a photo's editor.
+"Warm glow" is in the Plugin filters section.
+
+The quickest start: Settings > Plugins > "Add sample plugins", then copy a sample and change it.
+
+
+2. WHERE PLUGINS LIVE
+---------------------
+    <FaceSort's data folder>\plugins\
+
+(Settings > Plugins > "Open plugins folder" opens it.) A plugin is either:
+
+  a) ONE .py FILE                    plugins\warm_glow.py
+     Enough for most plugins.
+
+  b) A FOLDER with plugin.py         plugins\checksums\plugin.py
+                                     plugins\checksums\checksums_util.py   (your other modules)
+                                     plugins\checksums\lut.png             (pictures, data...)
+                                     plugins\checksums\lib\...             (libraries you bring)
+     Use a folder when the plugin needs more than one file. The folder and its lib\ subfolder
+     are importable, so plugin.py can say  "import checksums_util". Give your own modules
+     names no other plugin will use (not "utils" or "helper"): Python keeps one module per name.
+     Find your files with  os.path.join(ctx.plugin_dir, "lut.png").
+
+Files and folders whose names start with _ or . are skipped (handy for switching one off by
+renaming it).
+
+
+3. WHAT A PLUGIN MUST DECLARE
+-----------------------------
+Two things, and only two.
+
+(1) A PLUGIN = {...} block near the top of the .py file (plugin.py for a folder).
+    FaceSort reads it WITHOUT running your file, to list the plugin in Settings, so it must be
+    plain values only - text, numbers, True/False - no function calls or variables.
+
+      "id"           REQUIRED. Lower case letters, digits, - _ . (up to 64). Must be unique;
+                     it's how FaceSort remembers whether the plugin is on. Never change it
+                     after sharing the plugin.
+      "name"         Shown in Settings > Plugins (the id if left out).
+      "version"      Text, like "1.2". Shown, not checked.
+      "author"       Shown.
+      "description"  One or two sentences: what it adds.
+      "api"          The plugin API version you wrote it for: 1. A FaceSort older than that
+                     refuses the plugin with a message to update, instead of failing oddly.
+
+    (Instead of the PLUGIN block, a folder plugin may have a plugin.json file with the same
+    keys, plus "main": the Python file to run if it isn't plugin.py.)
+
+(2) At least one function marked with @edit_filter or @action (below). A plugin that adds
+    nothing is reported as a problem.
+
+Everything else is up to you.
+
+
+4. EDIT FILTERS
+---------------
+    from facesort_plugin import edit_filter, Slider, Check, Choice
+
+    @edit_filter(name, params=[...controls...], description="")
+    def my_filter(rgb, params, ctx):
+        return new_rgb
+
+name         what the user sees (the tick box in "Plugin filters")
+params       the controls shown under it, in order:
+               Slider(key, label, min=0, max=100, default=0, step=1)
+                   gives a number (an int, unless step is less than 1, e.g. step=0.5)
+               Check(key, label, default=False)
+                   gives True / False
+               Choice(key, label, options=[...texts...], default=None)
+                   gives one of the option texts (the first one if default is left out)
+             keys must be unique within the filter.
+description  the tick box's tooltip
+
+The function gets:
+  rgb     a numpy array, height x width x 3, dtype uint8, RGB order (not OpenCV's BGR!).
+          It's the photo after crop/turn, light and color, and before sharpening.
+          Don't change it in place - make a copy or a new array.
+  params  {key: value} for your controls, already checked and in range.
+  ctx     ctx.scale       1.0 for a picture 1600 px on its long side. The live preview is a
+                          smaller copy of the photo, the saved copy is full size: multiply every
+                          size in pixels (a blur radius, grain size, line width) by ctx.scale so
+                          the saved photo looks like the preview.
+          ctx.preview     True while the user is adjusting (you may do a quicker version),
+                          False when the copy is being saved.
+          ctx.plugin_dir  the plugin's folder (for a single-file plugin: the plugins folder).
+
+It must return an array of the SAME height and width with 3 channels. uint8 is best; a float
+result is clipped to 0-255 and converted for you. Changing the size isn't allowed (use
+FaceSort's own crop for that).
+
+Rules for filters:
+  - It runs on a background thread: no windows, dialogs or other Qt things.
+  - Keep it fast. It runs again every time a slider moves (on a preview about 1600 px wide).
+  - Same input, same output: if you use randomness, use a fixed seed (np.random.default_rng(1)),
+    or the saved copy won't match the preview.
+  - Filters are applied in the order they were ticked, after FaceSort's light & color.
+  - Undo / Redo, "Hold to compare", Reset and Save copy / Replace original all work as usual.
+  - If a filter's plugin isn't loaded when the user saves, FaceSort refuses to save rather
+    than quietly leave the effect out.
+
+
+5. COMMANDS (RIGHT-CLICK ACTIONS)
+---------------------------------
+    from facesort_plugin import action
+
+    @action(name, on=("photos",), background=False, description="")
+    def my_command(ctx):
+        return "optional message for the user"
+
+name         the menu entry (under Plugins in the right-click menu)
+on           where it appears, any of:
+               "photos"  right-click on photos in the gallery (the selected photos)
+               "person"  right-click on a person in the sidebar (all their photos)
+               "folder"  right-click on a folder in the sidebar (the photos in it)
+background   False: runs straight away on the main thread (fine for quick things and for
+             asking the user something). True: runs on a background thread with a progress
+             window and a Cancel button - for anything that can take more than a second or two.
+description  the menu entry's tooltip
+
+ctx gives you:
+  ctx.kind            "photos", "person" or "folder"
+  ctx.name            the person's or folder's name ("" for selected photos)
+  ctx.paths           the files' full paths, in gallery order
+  ctx.photos          the same files with more:  [{"id": 12, "path": "...", "people": ["Ann", "Bo"]}, ...]
+                      people = everyone confirmed or tagged on that photo
+  ctx.plugin_dir      the plugin's folder (for a single-file plugin: the plugins folder)
+  ctx.data_dir        a folder of the plugin's own, for settings, caches and output:
+                      <data folder>\plugin_data\<id>\  (made for you, kept across updates)
+  ctx.window          the FaceSort window, to use as the parent of a dialog
+                      (None when background=True)
+  ctx.message(text)   shows text in the status bar for a few seconds
+  ctx.log(text)       writes "[your id] text" to FaceSort's log (Settings > Plugins > Open log)
+  ctx.files_changed() call it when you changed, added, moved or deleted files: FaceSort checks
+                      its folders for changes (right away, or after the job it's doing)
+  only when background=True:
+  ctx.progress(done, total, text="")   moves the progress bar; text replaces its label
+  ctx.cancelled()     True once the user pressed Cancel: stop soon and return
+
+What the function returns:
+  a text   shown to the user in a message box when the command finishes
+  None     nothing shown (just "done" in the status bar)
+
+To stop with a plain message (no traceback, the plugin stays on):
+    from facesort_plugin import PluginError
+    raise PluginError("Pick at least two photos for this.")
+
+Notes:
+  - Photos in an encrypted library arrive as readable working copies (FaceSort wipes them when
+    it locks or closes). Read them freely; changes made to those copies are lost.
+  - Background commands must not open windows. Ask what you need first in a normal command,
+    or keep settings in a file in ctx.data_dir.
+  - FaceSort doesn't stop you changing the library's files, but it can't undo what a plugin
+    does: be careful with anything that deletes or overwrites, and say what you'll do first.
+
+
+6. WHAT YOU CAN IMPORT
+----------------------
+FaceSort.exe carries these, and a plugin can import them:
+  numpy, cv2 (OpenCV), PIL (Pillow), PySide6 (Qt 6), onnxruntime, sqlite3
+  facesort_plugin (the plugin API - see facesort_plugin.py in FaceSort's source for details)
+  and this part of Python's standard library:
+    argparse base64 bisect calendar collections colorsys concurrent.futures configparser copy
+    csv dataclasses datetime decimal difflib email enum fnmatch fractions functools glob gzip
+    hashlib heapq hmac html http.client io itertools json math mimetypes os pathlib pickle
+    pprint queue random re secrets shutil smtplib statistics string struct subprocess sys
+    tarfile tempfile textwrap threading time typing urllib.parse urllib.request uuid
+    webbrowser xml.etree.ElementTree xml.dom.minidom zipfile zlib
+
+Anything else (requests, scikit-image ...): make the plugin a folder and put the library in
+its lib\ subfolder. Pure-Python libraries just work: copy the package folder in (for example
+from  pip install --target lib requests  on a PC with the same major Python version as
+FaceSort - Settings > Plugins shows it at the bottom). Libraries with compiled parts must match FaceSort's Python
+version and 64-bit Windows.
+
+Don't import FaceSort's own modules (store, engine, gallery ...): they change between versions
+without notice. Only facesort_plugin is kept stable.
+
+
+7. TRYING, FIXING AND RELOADING
+-------------------------------
+  - Settings > Plugins > Reload loads every plugin again after you edit one - no restart.
+    (A filter's new code is used the next time you open the editor.)
+  - If a plugin fails while loading, filtering or running a command, FaceSort switches it off
+    for the rest of the session and shows the error under Settings > Plugins (pick the plugin).
+    Fix it and press Reload.
+  - The full error is also in FaceSort's log.
+  - Hold Shift while FaceSort starts to start with no plugins at all (safe mode).
+  - A plugin's on/off tick is remembered by its id.
+
+
+8. SHARING A PLUGIN
+-------------------
+  - A single-file plugin: share the .py file.
+  - A folder plugin: zip the folder (the zip may hold the folder, or its contents).
+In Settings > Plugins > "Install…", pick the .py or .zip. FaceSort shows its name, author and
+description first, then copies it into the plugins folder (replacing an older copy with the
+same id).
+
+
+9. SAFETY
+---------
+A plugin is a program. It runs with the same rights as FaceSort: it can read, change and delete
+files and use the internet. FaceSort can't check what a plugin does. That's why plugins stay off
+until "Allow plugins" is ticked, and why Install shows who made it first. Only add plugins from
+people you trust, and read a plugin's code if you can - it's plain text.
+
+
+10. API VERSIONS
+----------------
+facesort_plugin.API_VERSION is 1. It goes up only when something changes in a way that could
+break existing plugins; new features are added without changing it. Put the version you wrote
+for in "api" - FaceSort refuses plugins that need a newer API than it has.

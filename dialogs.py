@@ -61,6 +61,9 @@ class SettingsDialog(QDialog):
         import backup_ui
         self.backups_page = backup_ui.BackupsPage(win, self.s)
         self.tabs.addTab(self.backups_page, app_icon("folder"), "Backups")
+        import plugins_ui                       # (1.68)
+        self.plugins_page = plugins_ui.PluginsPage(win, self.s)
+        self.tabs.addTab(self.plugins_page, app_icon("tag"), "Plugins")
         lay = pages["general"][0]
 
         def heading(text, layout):
@@ -781,6 +784,7 @@ class SettingsDialog(QDialog):
         self.rules_edit.save_to(s)
         self.backups_page.save_to(s)
         self.viewer_page.save_to(s)
+        self.plugins_page.save_to(s)
         self.privacy_page.save_to(s)
         s["tag_column"] = self.cb_tagcol.isChecked()
         s["safe_suggestive"] = self.cb_safe_sugg.isChecked()

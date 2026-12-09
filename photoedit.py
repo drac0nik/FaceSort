@@ -10,7 +10,8 @@ Settings (all 0 = no change):
   vignette    -100 (completely black) .. 0 .. 100 (completely white)
   sharpen, noise                                             0..100
   turn (quarter turns clockwise), flip_h, flip_v, straighten (degrees, -45..45),
-  crop: None or (x, y, w, h) as fractions of the turned / straightened picture"""
+  crop: None or (x, y, w, h) as fractions of the turned / straightened picture
+  fx: None or {plugin filter id: {its settings}} (1.68), applied after light and color, before detail"""
 import math
 
 import cv2
@@ -18,7 +19,8 @@ import numpy as np
 
 DEFAULTS = {"exposure": 0, "brightness": 0, "contrast": 0, "highlights": 0, "shadows": 0, "temp": 0, "tint": 0,
             "saturation": 0, "vibrance": 0, "bw": False, "pop": None, "vignette": 0, "sharpen": 0, "noise": 0,
-            "turn": 0, "flip_h": False, "flip_v": False, "straighten": 0.0, "crop": None}
+            "turn": 0, "flip_h": False, "flip_v": False, "straighten": 0.0, "crop": None, "fx": None}
+FX_HOOK = None          # plugins.apply_filters(rgb, fx, scale, preview), set when plugins.py is imported
 SWATCHES = [("Reds", 0), ("Oranges", 30), ("Yellows", 55), ("Greens", 120), ("Cyans", 185), ("Blues", 220),
             ("Purples / pinks", 290)]
 GEOMETRY = ("turn", "flip_h", "flip_v", "straighten", "crop")
@@ -219,10 +221,21 @@ def detail(rgb, p, scale=1.0):
     return out
 
 
+def finish(out, p, preview=False):
+    """After geometry and tone_color: plugin filters, then detail (radii follow the picture's size,
+    so the preview matches the saved copy)."""
+    scale = max(0.3, max(out.shape[:2]) / 1600)
+    if p.get("fx"):
+        if FX_HOOK is None:
+            __import__("plugins")       # (sets FX_HOOK)
+        out = FX_HOOK(out, p["fx"], scale=max(out.shape[:2]) / 1600, preview=preview)
+    if p.get("noise") or p.get("sharpen"):
+        out = detail(out, p, scale=scale)
+    return out
+
+
 def render(rgb, p, crop=True):
-    """The whole edit (detail radii follow the picture's size, so the preview matches the saved copy)."""
+    """The whole edit."""
     out = geometry(rgb, p, crop=crop)
     out = tone_color(out, p)
-    if p.get("noise") or p.get("sharpen"):
-        out = detail(out, p, scale=max(0.3, max(out.shape[:2]) / 1600))
-    return out
+    return finish(out, p)

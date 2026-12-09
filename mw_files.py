@@ -76,3 +76,9 @@ class FilesMixin:
         m.addAction(app_icon("tag"), "Rename…" + s, lambda: self.rename_files(what, ident))
         m.addAction(app_icon("folder"), "Export…" + s, lambda: self.export_files(what, ident))
         m.addAction("Contact sheet…" + s, lambda: self.contact_sheet(what, ident))
+        try:                                     # (1.68) commands added by plugins
+            import plugins_ui
+            plugins_ui.add_menu(self, m, what, ident)
+        except Exception as e:
+            from ui_common import log
+            log(f"plugin menu: {e}")
