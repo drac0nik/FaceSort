@@ -289,10 +289,18 @@ def install(store):
         f"SELECT id FROM faces WHERE photo_id IN ({','.join('?' * len(ids))})", ids)] if ids else []
     photos_of_faces = lambda conn, ids: [r[0] for r in conn.execute(
         f"SELECT DISTINCT photo_id FROM faces WHERE id IN ({','.join('?' * len(ids))})", ids)] if ids else []
+    def with_mates(c, f):                  # (1.69) repeats on a collage are tagged along
+        try:
+            import collage
+            return _ids(f) + collage.mates(c, _ids(f))
+        except Exception:
+            return _ids(f)
     _wrap(store, "assign", lambda c, f, p: f"Named {_n(f, 'face')} {_person_name(c, p)}",
-          faces=lambda c, f, p: _ids(f), photos=lambda c, f, p: photos_of_faces(c, _ids(f)))
-    _wrap(store, "confirm", lambda c, f: f"Confirmed {_n(f, 'face')}", faces=lambda c, f: _ids(f),
+          faces=lambda c, f, p: with_mates(c, f), photos=lambda c, f, p: photos_of_faces(c, _ids(f)))
+    _wrap(store, "confirm", lambda c, f: f"Confirmed {_n(f, 'face')}", faces=lambda c, f: with_mates(c, f),
           photos=lambda c, f: photos_of_faces(c, _ids(f)))
+    _wrap(store, "tag_collage_repeats", lambda c, p: f"Collages: tagged repeats on {_n(p, 'photo')}",
+          faces=lambda c, p: faces_of_photos(c, _ids(p)), photos=lambda c, p: _ids(p))
     _wrap(store, "reject", lambda c, f: f"Not them: {_n(f, 'face')}", faces=lambda c, f: _ids(f))
     _wrap(store, "ungroup", lambda c, f: f"Took {_n(f, 'face')} out of a group", faces=lambda c, f: _ids(f))
     _wrap(store, "set_ignored", lambda c, f, v: (f"Ignored {_n(f, 'face')}" if v else f"Un-ignored {_n(f, 'face')}"),

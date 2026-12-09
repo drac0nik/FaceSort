@@ -880,6 +880,10 @@ class SettingsMixin:
             if not dlg.rescan_request:
                 self.refresh_all()
                 return self.start_scan()
+        if new.get("collage_check", True) != old.get("collage_check", True):   # (1.69) collages
+            if new.get("collage_check", True):
+                QTimer.singleShot(0, self.start_collages)
+            self.schedule_regroup()
         if new.get("look_check", True) != old.get("look_check", True):     # (1.67) hair & retouching
             self._looks_dl_tried = False
             if new.get("look_check", True):

@@ -87,7 +87,7 @@ class EngineMixin:
                           self.start_clip_index, self.start_bodies, self.offer_folder_cleanup,
                           self.offer_dark_look, self.offer_face_details, self.start_face_details,
                           self.start_sex_learning, self.offer_content, self.start_content, self.offer_pose,
-                          self.start_pose, self.start_looks]
+                          self.start_pose, self.start_collages, self.start_looks]
         self._bg_timer = QTimer(self)
         self._bg_timer.timeout.connect(self.bg_tick)
         # (1.65) updates: asked every time FaceSort starts (a few seconds in, not waiting for the other
@@ -784,6 +784,17 @@ class EngineMixin:
         if paths:
             show_in_folder(paths[0], paths[1:])
 
+    def set_collage(self, photo_ids, yes):
+        """(1.69) Right-click > This is a collage / Not a collage."""
+        import collage
+        collage.set_manual(self.conn, photo_ids, yes)
+        if yes:
+            self.collage_repeats_now(photo_ids)
+        else:
+            self.schedule_regroup()
+        self.statusBar().showMessage(("Collage" if yes else "Not a collage") +
+                                     f": {len(photo_ids):,} photo{'s' if len(photo_ids) != 1 else ''}", 6000)
+
     def grid_menu(self, pos, global_pos=None, extra=None):
         """extra(menu): more actions from another view of the gallery (the Unassociated files list)."""
         idx = self.grid.indexAt(pos)
@@ -958,6 +969,17 @@ class EngineMixin:
         if sp:
             m.addSeparator()
             self.file_tools_menu(m, n=len(sp))
+            if self.settings.get("collage_check", True) and \
+                    self.conn.execute(f"SELECT COUNT(*) FROM faces WHERE photo_id IN ({','.join('?' * len(sp))})",
+                                      sp).fetchone()[0] >= 2:
+                import collage                   # (1.69)
+                cols = collage.is_collage(self.conn, sp)
+                if all(cols.values()):
+                    m.addAction("Not a collage", lambda: self.set_collage(sp, False))
+                else:
+                    m.addAction(f"This is a collage{'' if len(sp) == 1 else f' ({len(sp):,} photos)'}"
+                                "  (the same person can be on it more than once)",
+                                lambda: self.set_collage(sp, True))
             m.addSeparator()
             m.addAction(f"Rescan {'this photo' if len(sp) == 1 else f'these {len(sp)} photos'} (look for faces again)",
                         lambda: self.rescan_photos(sp))

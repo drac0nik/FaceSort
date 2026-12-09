@@ -28,6 +28,7 @@ MODEL_NAME = "face_parsing_resnet18.onnx"
 MIN_PX = 80              # faces smaller than this (in the photo) aren't read
 TEX_MIN_PX = 150         # retouching is only judged on faces at least this big
 PER_PERSON = 60          # confirmed faces read per person (enough to know their hair colors)
+BATCH = 8                # (1.69) face crops per call to the model
 
 # classes of the face-parsing model (CelebAMask-HQ)
 SKIN, BROWS, EYES, HAIR = 1, (2, 3), (4, 5), 17
@@ -104,9 +105,19 @@ class Parser:
         self.inp = self.sess.get_inputs()[0].name
 
     def parse(self, crop):
-        x = cv2.resize(crop, (512, 512), interpolation=cv2.INTER_AREA)[:, :, ::-1].astype(np.float32) / 255
-        x = ((x - MEAN) / STD).transpose(2, 0, 1)[None].astype(np.float32)
-        return self.sess.run(None, {self.inp: x})[0][0].argmax(0).astype(np.uint8)
+        return self.parse_many([crop])[0]
+
+    def parse_many(self, crops):
+        """(1.69) Several crops in one call: much quicker on a graphics card."""
+        out = []
+        for i in range(0, len(crops), BATCH):
+            xs = []
+            for crop in crops[i:i + BATCH]:
+                x = cv2.resize(crop, (512, 512), interpolation=cv2.INTER_AREA)[:, :, ::-1].astype(np.float32) / 255
+                xs.append(((x - MEAN) / STD).transpose(2, 0, 1))
+            res = self.sess.run(None, {self.inp: np.stack(xs).astype(np.float32)})[0]
+            out.extend(r.argmax(0).astype(np.uint8) for r in res)
+        return out
 
 
 def smooth_score(tex, eye):
@@ -119,8 +130,8 @@ def smooth_score(tex, eye):
     return float(min(a, b))
 
 
-def read_face(parser, bgr, box_px):
-    """box_px: (x, y, w, h) in pixels of bgr. Returns a dict of the readings (or None)."""
+def prepare(bgr, box_px):
+    """The crop read_face looks at: (crop, outside mask's padding, face width) or None."""
     x, y, w, h = box_px
     if w < 8 or h < 8:
         return None
@@ -129,13 +140,19 @@ def read_face(parser, bgr, box_px):
     cx, cy = x + w / 2, y + h / 2 - 0.1 * side          # a little above the face: hair is mostly up there
     x0, y0 = int(round(cx - side / 2)), int(round(cy - side / 2))
     x1, y1 = x0 + int(round(side)), y0 + int(round(side))
-    padl, padt, padr, padb = max(0, -x0), max(0, -y0), max(0, x1 - W), max(0, y1 - H)
+    pads = (max(0, -x0), max(0, -y0), max(0, x1 - W), max(0, y1 - H))
+    padl, padt, padr, padb = pads
     src = cv2.copyMakeBorder(bgr, padt, padb, padl, padr, cv2.BORDER_CONSTANT, value=(0, 0, 0)) \
-        if (padl or padt or padr or padb) else bgr
+        if any(pads) else bgr
     crop = src[y0 + padt:y1 + padt, x0 + padl:x1 + padl]
     if crop.size == 0:
         return None
-    labels = parser.parse(crop)
+    return np.ascontiguousarray(crop), pads, w
+
+
+def finish(labels, prep):
+    """The readings from a parsed crop."""
+    crop, (padl, padt, padr, padb), w = prep
     outside = np.zeros((512, 512), bool)                  # the part of the crop that's off the photo
     if padl or padt or padr or padb:
         k = 512 / crop.shape[0]
@@ -169,6 +186,12 @@ def read_face(parser, bgr, box_px):
             out["eye"] = float(np.percentile(mag[eyes], 90))
             out["smooth"] = smooth_score(out["tex"], out["eye"])
     return out
+
+
+def read_face(parser, bgr, box_px):
+    """box_px: (x, y, w, h) in pixels of bgr. Returns a dict of the readings (or None)."""
+    prep = prepare(bgr, box_px)
+    return None if prep is None else finish(parser.parse(prep[0]), prep)
 
 
 def hair_dist(a, b):
@@ -206,38 +229,58 @@ def run(conn, progress=lambda d, t, m: None, cancelled=lambda: False):
     parser = Parser()
     done, batch, total = 0, [], len(rows)
     t_last = time.time()
+    pending = []                                  # (1.69) [(face id, crop)] parsed BATCH at a time
+
+    def flush():
+        nonlocal done, batch, t_last
+        preps = [(fid, pr) for fid, pr in pending if pr is not None]
+        try:
+            labels = parser.parse_many([pr[0] for _fid, pr in preps]) if preps else []
+        except Exception:
+            labels = [None] * len(preps)
+        got = {}
+        for (fid, pr), lb in zip(preps, labels):
+            try:
+                got[fid] = finish(lb, pr) if lb is not None else None
+            except Exception:
+                got[fid] = None
+        for fid, _pr in pending:
+            r = got.get(fid) or {}
+            hair = r.get("hair") or (None, None, None)
+            batch.append((fid, hair[0], hair[1], hair[2], r.get("hair_frac"), r.get("tex"), r.get("eye"),
+                          r.get("smooth"), fid))
+        done += len(pending)
+        pending.clear()
+        if len(batch) >= 100 or time.time() - t_last > 3:
+            _write(conn, batch)
+            batch = []
+            t_last = time.time()
+            progress(done, total, f"Reading hair & retouching… {done:,} / {total:,} faces")
+
     for pid, fids in by_photo.items():
         if cancelled():
             break
         row = conn.execute("SELECT path FROM photos WHERE id=? AND error IS NULL", (pid,)).fetchone()
         conn.commit()
-        readings = {}
+        preps = {}
         if row:
             try:
-                li = engine.load_image(row[0])
-                bgr = li.bgr
+                bgr = engine.load_image(row[0]).bgr
                 h, w = bgr.shape[:2]
                 q = ",".join("?" * len(fids))
                 boxes = conn.execute(f"SELECT id, x, y, w, h FROM faces WHERE id IN ({q})", fids).fetchall()
                 conn.commit()
                 for fid, fx, fy, fw, fh in boxes:
                     try:
-                        readings[fid] = read_face(parser, bgr, (fx * w, fy * h, fw * w, fh * h))
+                        preps[fid] = prepare(bgr, (fx * w, fy * h, fw * w, fh * h))
                     except Exception:
-                        readings[fid] = None
+                        preps[fid] = None
             except Exception:
                 pass
-        for fid in fids:
-            r = readings.get(fid)
-            hair = (r or {}).get("hair") or (None, None, None)
-            batch.append((fid, hair[0], hair[1], hair[2], (r or {}).get("hair_frac"), (r or {}).get("tex"),
-                          (r or {}).get("eye"), (r or {}).get("smooth"), fid))
-        done += len(fids)
-        if len(batch) >= 100 or time.time() - t_last > 3:
-            _write(conn, batch)
-            batch = []
-            t_last = time.time()
-            progress(done, total, f"Reading hair & retouching… {done:,} / {total:,} faces")
+        pending.extend((fid, preps.get(fid)) for fid in fids)
+        if len(pending) >= BATCH:
+            flush()
+    flush()
     _write(conn, batch)
     return done
 

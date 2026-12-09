@@ -197,6 +197,8 @@ class HQFaceEngine:
     dim = 512
     SIDE = 640          # detector input for the whole photo
     TILE_MIN = 1000     # photos at least this big are also searched in tiles
+    PORTRAIT_SURE = 0.75     # (1.69) ...unless they hold one face this sure
+    PORTRAIT_SIDE = 0.2      # and at least this big (a share of the photo's long side)
 
     def __init__(self, min_face_px=20, use_gpu=True, threshold=0.5, rotations=True, model="arcface"):
         self.model = model
@@ -229,7 +231,11 @@ class HQFaceEngine:
         first = _nms(np.concatenate(parts))
         # group photos and big photos: also 2 x 2 overlapping tiles for small faces at full detail
         many = len(first) >= 2 or any(min(f[2], f[3]) < 0.06 * max(h, w) for f in first)
-        if max(h, w) >= self.TILE_MIN and (many or self.gpu is not None):
+        # (1.69) a close-up portrait - one big face the detector is sure of - has no small faces
+        # for the tiles to find: skipping them makes detection about 3x quicker on portrait sets
+        portrait = len(first) == 1 and float(first[0][14]) >= self.PORTRAIT_SURE and \
+            max(first[0][2], first[0][3]) >= self.PORTRAIT_SIDE * max(h, w)
+        if max(h, w) >= self.TILE_MIN and (many or self.gpu is not None) and not portrait:
             th, tw = int(h * 0.6), int(w * 0.6)
             for y0 in (0, h - th):
                 for x0 in (0, w - tw):
@@ -319,14 +325,24 @@ class HQFaceEngine:
         img.dark_seen = 1 if engine.DARK_SECOND_LOOK and img.dark_seen != -1 else 0
         found += extra
         out = []
-        for f, work, rot in found:
-            emb, quality = self.embed_with_quality(work, [f])[0]
-            clarity = engine.clarity_of(work, f)
-            if bright is not None and work is img.bgr:
-                # a face in a dark photo: read it from the brightened copy too, keep the clearer
-                c2 = engine.clarity_of(bright, f)
-                if c2 is not None and (clarity is None or c2 > clarity + 0.05):
-                    (emb, quality), clarity, work = self.embed_with_quality(bright, [f])[0], c2, bright
+        reads = engine.embed_found(self.embed_with_quality, found)      # (1.69) one batch per picture
+        clar = [engine.clarity_of(work, f) for f, work, _r in found]
+        use_bright = {}
+        if bright is not None:
+            for i, (f, work, _r) in enumerate(found):
+                if work is img.bgr:
+                    # a face in a dark photo: read it from the brightened copy too, keep the clearer
+                    c2 = engine.clarity_of(bright, f)
+                    if c2 is not None and (clar[i] is None or c2 > clar[i] + 0.05):
+                        use_bright[i] = c2
+            if use_bright:
+                idx = list(use_bright)
+                for i, r in zip(idx, self.embed_with_quality(bright, [found[i][0] for i in idx])):
+                    reads[i] = r
+        for i, (f, work, rot) in enumerate(found):
+            (emb, quality), clarity = reads[i], clar[i]
+            if i in use_bright:
+                clarity, work = use_bright[i], bright
             x, y, fw, fh = engine._orig_box(f, rot, w, h)
             x, y = max(0.0, x), max(0.0, y)
             fw, fh = min(fw, w - x), min(fh, h - y)

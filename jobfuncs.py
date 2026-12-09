@@ -12,7 +12,7 @@ import jobs
 import known
 import store
 
-__all__ = ['looks_job', 'looks_download_job', 'dup_sets_job', 'misplaced_job', 'clip_index_job', 'clip_download_job', 'copies_job', 'bodies_job', 'bodies_download_job', 'find_dark_job', 'clarity_job', 'stats_job', 'collage_job', 'dup_check_job', 'scan_and_group', 'regroup_job', 'remember_job', 'attrs_job', 'content_job', 'subjects_job', 'content_learn_job', 'sex_learn_job', 'destinations_job', 'clarity_shard_job', 'pose_job', 'rules_job', 'same_people_job', 'checkpoint_job', 'scan_job', 'ping_job', 'sleep_job', 'SUGGESTION_SIG', 'SHOOT_SIG']
+__all__ = ['collages_find_job', 'looks_job', 'looks_download_job', 'dup_sets_job', 'misplaced_job', 'clip_index_job', 'clip_download_job', 'copies_job', 'bodies_job', 'bodies_download_job', 'find_dark_job', 'clarity_job', 'stats_job', 'collage_job', 'dup_check_job', 'scan_and_group', 'regroup_job', 'remember_job', 'attrs_job', 'content_job', 'subjects_job', 'content_learn_job', 'sex_learn_job', 'destinations_job', 'clarity_shard_job', 'pose_job', 'rules_job', 'same_people_job', 'checkpoint_job', 'scan_job', 'ping_job', 'sleep_job', 'SUGGESTION_SIG', 'SHOOT_SIG']
 
 def log(msg):
     try:
@@ -63,6 +63,12 @@ def looks_job(conn, progress=lambda d, t, m: None, cancelled=lambda: False):
     """(1.67) Hair and retouching readings for the faces that need them (see looks.py)."""
     import looks
     return looks.run(conn, progress, cancelled)
+
+
+def collages_find_job(conn, progress=lambda d, t, m: None, cancelled=lambda: False):
+    """(1.69) Looks for collages among the photos with two or more faces (see collage.py)."""
+    import collage
+    return collage.run(conn, progress, cancelled)
 
 
 def bodies_download_job(conn, progress=lambda d, t, m: None, cancelled=lambda: False):

@@ -78,6 +78,10 @@ NOTFACE_STRONG_SIM = 0.55  # high accuracy: very alike a strongly-read mark (pat
 
 # face clarity (see engine.clarity_from_norm)
 REF_MIN_CLARITY = 0.3      # someone's photos clearer than this are what other faces are compared with
+REF_MAX_SMOOTH = 0.7       # (1.69) ...and less retouched than this (looks.py's smooth score)
+REF_CAP = 300              # examples per person at most, picked for variety
+SAME_PHOTO_EXTRA = 0.10    # (1.69) two faces on one photo need this much closer a match to be grouped
+COLLAGE_BONUS = 0.06       # ...but on a collage this much less (repeats of one person)
 MMAP_BYTES = 1 << 30      # up to 1 GB of the library file read through memory-mapping
 SIDE_ON_EXTRA = 0.05      # a face turned fully side-on needs a match this much closer (head angle, 1.42)
 LOW_CLARITY_EXTRA = 0.06   # a completely unclear face needs a match this much closer to be suggested
@@ -869,7 +873,7 @@ def refresh_stats(conn, force=False):
 
 
 def leader_cluster(E, order, threshold, folder_of=None, bonus=0.0, cancelled=lambda: False, progress=None,
-                   block=256, weights=None, extra=None):
+                   block=256, weights=None, extra=None, photo_of=None, collage=None):
     """Look-alike grouping, best faces first: each face joins the group whose centre it's most
     similar to (if close enough), else starts a new group; a group's centre is the average of its
     faces. Same result as comparing every face with every group one by one, but done as an
@@ -878,6 +882,9 @@ def leader_cluster(E, order, threshold, folder_of=None, bonus=0.0, cancelled=lam
     folder_of / bonus: a small bonus for groups that already hold a face from the same folder.
     weights: how much each face counts in its group's centre (clear faces more than blurry ones).
     extra: (1.67) per face, how much closer it must be to join a group (heavily retouched faces).
+    photo_of / collage: (1.69) per face, its photo and whether that photo is a collage. A group that
+    already holds a face from the same photo needs SAME_PHOTO_EXTRA closer (two people side by side
+    are two people) - or, on a collage, COLLAGE_BONUS less close (repeats of one person).
     Returns (group per row (-1 = none), group centres, groups per folder)."""
     n, d = E.shape
     cap = 1024
@@ -885,6 +892,7 @@ def leader_cluster(E, order, threshold, folder_of=None, bonus=0.0, cancelled=lam
     sums = np.zeros((cap, d), dtype=np.float32)
     cluster_of = np.full(n, -1, dtype=np.int64)
     in_folder = {}
+    photo_groups = {}                                         # photo -> groups holding a face from it
     k = 0
     order = np.asarray(order, dtype=np.int64)
     for b0 in range(0, len(order), block):
@@ -912,6 +920,10 @@ def leader_cluster(E, order, threshold, folder_of=None, bonus=0.0, cancelled=lam
                 if bonus and fo >= 0 and in_folder.get(fo):
                     sims = sims.copy() if not k0 else sims
                     sims[list(in_folder[fo])] += bonus
+                if photo_of is not None and photo_groups.get(int(photo_of[i])):
+                    sims = sims.copy()
+                    sims[list(photo_groups[int(photo_of[i])])] += \
+                        COLLAGE_BONUS if collage is not None and collage[i] else -SAME_PHOTO_EXTRA
                 j = int(np.argmax(sims))
                 if sims[j] >= threshold + (float(extra[i]) if extra is not None else 0.0):
                     if fo >= 0:
@@ -920,6 +932,8 @@ def leader_cluster(E, order, threshold, folder_of=None, bonus=0.0, cancelled=lam
                     c = sums[j]
                     cents[j] = c / (np.linalg.norm(c) or 1)
                     cluster_of[i] = j
+                    if photo_of is not None:
+                        photo_groups.setdefault(int(photo_of[i]), set()).add(j)
                     if j not in changed_set:
                         changed_set.add(j)
                         changed.append(j)
@@ -933,6 +947,8 @@ def leader_cluster(E, order, threshold, folder_of=None, bonus=0.0, cancelled=lam
             cents[k] = e
             sums[k] = e if weights is None else e * weights[i]
             cluster_of[i] = k
+            if photo_of is not None:
+                photo_groups.setdefault(int(photo_of[i]), set()).add(k)
             if fo >= 0:
                 in_folder.setdefault(fo, set()).add(k)
             changed_set.add(k)
@@ -1602,12 +1618,34 @@ def assign(conn, face_ids, person_id):
     conn.execute(f"UPDATE faces SET person_id=?, confirmed=1, ignored=0, cluster=NULL WHERE id IN ({q})",
                  [person_id, *face_ids])
     conn.commit()
+    _collage_follow(conn, face_ids)
 
 
 def confirm(conn, face_ids):
     q = ",".join("?" * len(face_ids))
     conn.execute(f"UPDATE faces SET confirmed=1 WHERE person_id IS NOT NULL AND id IN ({q})", face_ids)
     conn.commit()
+    _collage_follow(conn, face_ids)
+
+
+def _collage_follow(conn, face_ids):
+    """(1.69) Named on a collage: the other faces there that repeat them are tagged with them too."""
+    if not face_ids or not load_settings().get("collage_check", True):
+        return 0
+    try:
+        import collage
+        q = ",".join("?" * len(face_ids))
+        photos = [r[0] for r in conn.execute(f"SELECT DISTINCT photo_id FROM faces WHERE id IN ({q})", list(face_ids))]
+        return collage.tag_repeats(conn, photos)
+    except Exception:
+        return 0
+
+
+def tag_collage_repeats(conn, photo_ids):
+    """(1.69) On these photos' collages: the faces that repeat someone named there are tagged with them
+    (after FaceSort finds collages, or you say a photo is one). Returns how many."""
+    import collage
+    return collage.tag_repeats(conn, photo_ids)
 
 
 def reject(conn, face_ids):
@@ -1869,18 +1907,26 @@ def regroup(conn, threshold=0.42, progress=None, cancelled=lambda: False, sync=T
 
     rows = conn.execute("SELECT id, person_id, emb, fhash, clarity FROM faces WHERE confirmed=1 AND person_id IS NOT NULL "
                         "AND ignored=0 AND model=? AND manual<2", (model,)).fetchall()
-    rng = np.random.default_rng(0)
     by_person = {}
     lib_hashes = set()
     # someone's blurry, tiny or very dark photos are poor examples of them: when they have enough
     # clear ones, those are what other faces are compared with
+    # (1.69) and heavily retouched faces (AI enhancers draw different people alike) aren't used as
+    # someone's examples when they have enough natural ones, so they can't pull in other people's
+    retouched = set()
+    if load_settings().get("look_check", True):
+        try:
+            retouched = {r[0] for r in conn.execute("SELECT face_id FROM face_look WHERE smooth >= ?",
+                                                    (REF_MAX_SMOOTH,))}
+        except sqlite3.Error:
+            retouched = set()
     clear_count = {}
-    for _fid, pid, _b, _h, c in rows:
-        if c is None or c >= REF_MIN_CLARITY:
+    for fid, pid, _b, _h, c in rows:
+        if (c is None or c >= REF_MIN_CLARITY) and fid not in retouched:
             clear_count[pid] = clear_count.get(pid, 0) + 1
     for fid, pid, b, h, c in rows:
         lib_hashes.add(h)
-        if c is not None and c < REF_MIN_CLARITY and clear_count.get(pid, 0) >= 4:
+        if clear_count.get(pid, 0) >= 4 and ((c is not None and c < REF_MIN_CLARITY) or fid in retouched):
             continue
         by_person.setdefault(pid, []).append(emb_from_blob(b))
     # people remembered in the known-people file (even if their photos aren't in the library)
@@ -1898,8 +1944,11 @@ def regroup(conn, threshold=0.42, progress=None, cancelled=lambda: False, sync=T
         by_person.setdefault(pid, []).append(emb)
     ref_embs, ref_pids = [], []
     for pid, embs in by_person.items():
-        if len(embs) > 300:
-            embs = [embs[i] for i in rng.choice(len(embs), 300, replace=False)]
+        if len(embs) > REF_CAP:
+            # (1.69) a spread of their looks (every shoot, hair color, angle), not a random 300 that a
+            # few huge shoots would fill
+            import known
+            embs = [embs[i] for i in known._diverse(embs, REF_CAP)]
         ref_embs.extend(embs)
         ref_pids.extend([pid] * len(embs))
 
@@ -1923,8 +1972,8 @@ def regroup(conn, threshold=0.42, progress=None, cancelled=lambda: False, sync=T
     nf_rows = conn.execute("SELECT emb, quality FROM faces WHERE ignored=3 AND model=?", (model,)).fetchall()
     notface = [emb_from_blob(b) for b, _ in nf_rows]
     nf_strong = np.array([(q or 0) >= NOTFACE_WEAK for _, q in nf_rows], dtype=bool)
-    cand = conn.execute("""SELECT id, emb, px, score, face_ok, quality, clarity, yaw, pitch FROM faces WHERE confirmed=0
-                           AND ignored IN (0, 4) AND model=?""", (model,)).fetchall()
+    cand = conn.execute("""SELECT id, emb, px, score, face_ok, quality, clarity, yaw, pitch, photo_id FROM faces
+                           WHERE confirmed=0 AND ignored IN (0, 4) AND model=?""", (model,)).fetchall()
     # what each face has now: only the faces whose suggestion or group changes are written
     before = {fid: (p, c, sc) for fid, p, c, sc in conn.execute(
         "SELECT id, person_id, cluster, sugg_conf FROM faces WHERE confirmed=0 AND ignored=0 AND model=?", (model,))}
@@ -2002,6 +2051,15 @@ def regroup(conn, threshold=0.42, progress=None, cancelled=lambda: False, sync=T
     except Exception:
         looks = None
     extra_thr += smooth_extra
+    # (1.69) which photo each face is on, and which photos are collages
+    photo_of = np.array([c[9] for c in cand], dtype=np.int64)
+    try:
+        import collage
+        col_photos = collage.collage_ids(conn) if load_settings().get("collage_check", True) else set()
+        conn.commit()
+    except Exception:
+        col_photos = set()
+    in_collage = np.array([int(p) in col_photos for p in photo_of], dtype=bool)
 
     suggestion = np.zeros(len(ids), dtype=np.int64)   # 0 = no suggestion (real ids start at 1)
     strength = np.zeros(len(ids), dtype=np.float32)   # (1.46) how clearly it matches: 50 (just) .. 100
@@ -2096,6 +2154,31 @@ def regroup(conn, threshold=0.42, progress=None, cancelled=lambda: False, sync=T
             time.sleep(0)
 
 
+    # (1.69) collages: a face that repeats someone named or suggested on the same collage is suggested
+    # as them too (repeats are often blurry or turned, so a looser match than usual is enough)
+    if in_collage.any():
+        anchors = {}                                  # photo -> {person: [fingerprints]}
+        cp = sorted({int(p) for p in photo_of[in_collage]})
+        for i0 in range(0, len(cp), 900):
+            chunk = cp[i0:i0 + 900]
+            for ph, pid_, b in conn.execute(f"""SELECT photo_id, person_id, emb FROM faces WHERE confirmed=1
+                    AND person_id IS NOT NULL AND ignored=0 AND model=? AND photo_id IN ({','.join('?' * len(chunk))})""",
+                                            [model, *chunk]):
+                anchors.setdefault(ph, {}).setdefault(pid_, []).append((-1, emb_from_blob(b)))
+        conn.commit()
+        for i in np.nonzero(in_collage & (suggestion > 0))[0]:
+            anchors.setdefault(int(photo_of[i]), {}).setdefault(int(suggestion[i]), []).append((int(i), E[i]))
+        bar = threshold - collage.SAME_BELOW
+        for i in np.nonzero(in_collage & ((suggestion == 0) | (strength < 70)))[0]:
+            named = anchors.get(int(photo_of[i]))
+            if not named:
+                continue
+            others = {p: [r for j_, r in embs if j_ != i] for p, embs in named.items()}
+            who = collage.pick(E[i], {p: v for p, v in others.items() if v}, bar, rejected.get(int(ids[i]), ()))
+            if who and who != suggestion[i]:
+                suggestion[i] = who
+                strength[i] = max(float(strength[i]), 50.0)
+
     # clustering of the faces with no suggestion (leader clustering, best faces first)
     rest = np.where(suggestion == 0)[0]
     rest = rest[np.lexsort((-quality[rest], -np.round(clar[rest], 1)))]     # clearest first, then biggest
@@ -2127,12 +2210,21 @@ def regroup(conn, threshold=0.42, progress=None, cancelled=lambda: False, sync=T
             if progress:
                 progress(len(E) + done * len(E) // max(1, total), len(E) * 2)
         res, cents, clusters_in_folder = leader_cluster(E, rest, threshold, folder_of, bonus, cancelled, prog,
-                                                        weights=weights, extra=smooth_extra)
+                                                        weights=weights, extra=smooth_extra, photo_of=photo_of,
+                                                        collage=in_collage)
         if res is None:
             return
         cluster_of[rest] = res[rest]
         k = len(cents)
         # refinement: put every face in its nearest final group
+        photo_count = {}                                  # photo -> {group: its faces in it}
+        for i in rest:
+            if cluster_of[i] >= 0:
+                d_ = photo_count.setdefault(int(photo_of[i]), {})
+                d_[int(cluster_of[i])] = d_.get(int(cluster_of[i]), 0) + 1
+        photo_count = {p: g for p, g in photo_count.items() if sum(g.values()) > 1 or len(g) > 1}
+        multi = {int(p) for p, n in zip(*np.unique(photo_of[rest], return_counts=True)) if n > 1}
+        photo_count = {p: g for p, g in photo_count.items() if p in multi}
         if k:
             C = cents
             for s0 in range(0, len(rest), 2048):          # in chunks (many groups x many faces is big)
@@ -2143,6 +2235,14 @@ def regroup(conn, threshold=0.42, progress=None, cancelled=lambda: False, sync=T
                         fo = int(folder_of[i])
                         if fo >= 0 and clusters_in_folder.get(fo):
                             sims[r, list(clusters_in_folder[fo])] += bonus
+                for r, i in enumerate(part):                  # (1.69) faces on the same photo, as above
+                    gs = photo_count.get(int(photo_of[i]))
+                    if gs:
+                        own = int(cluster_of[i])
+                        adj = COLLAGE_BONUS if in_collage[i] else -SAME_PHOTO_EXTRA
+                        for g_, n_ in gs.items():
+                            if n_ - (g_ == own) > 0:
+                                sims[r, g_] += adj
                 best = sims.argmax(axis=1)
                 ok = sims[np.arange(len(part)), best] >= threshold + smooth_extra[part]
                 cluster_of[part] = np.where(ok, best, cluster_of[part])

@@ -292,6 +292,13 @@ class SettingsDialog(QDialog):
                                  "that person counts against it too.\nOnly the face and the hair around it are looked "
                                  "at. One small model (downloaded once, about 53 MB);\neverything runs on this PC.")
         lay.addWidget(self.cb_looks)
+        self.cb_collage = QCheckBox("Spot collages (the same person can be on them more than once)")
+        self.cb_collage.setChecked(bool(self.s.get("collage_check", True)))
+        self.cb_collage.setToolTip("On a collage, repeats of someone are grouped together and tagged with them "
+                                   "once they're named there.\nOn other photos, two faces need a closer match "
+                                   "to be grouped (two people side by side are two people).\nRight-click a photo "
+                                   "to say it is or isn't a collage.")
+        lay.addWidget(self.cb_collage)
         import face_attrs
         self.cb_details = QCheckBox("Face details: which unnamed faces look male (Smart Groups > Men / Unsure) "
                                     "and which way heads are turned"
@@ -755,6 +762,7 @@ class SettingsDialog(QDialog):
         s["dark_second_look"] = self.cb_dark.isChecked()
         s["same_shoot"] = self.cb_shoot.isChecked()
         s["look_check"] = self.cb_looks.isChecked()
+        s["collage_check"] = self.cb_collage.isChecked()
         s["face_details"] = self.cb_details.isChecked()
         s["content_on"] = self.cb_content.isChecked()
         s["pose_on"] = self.cb_pose.isChecked()

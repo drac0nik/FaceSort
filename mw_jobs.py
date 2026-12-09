@@ -442,6 +442,56 @@ class JobsMixin:
         self.looks_worker.failed.connect(lambda tb: log(tb))
         self.looks_worker.start_background(self.settings)
 
+    def start_collages(self):
+        """(1.69) Collages: check the photos with two or more faces that haven't been checked (in the
+        background), then tag the repeats of people already named on them, and work out suggestions
+        again. Settings > Faces turns it off."""
+        if getattr(self, "_closing", False) or not self.settings.get("collage_check", True):
+            return
+        w = getattr(self, "collages_worker", None)
+        if w and w.isRunning():
+            return
+        import collage
+        try:
+            if not collage.todo(self.conn, limit=1):
+                self.conn.commit()
+                return
+            self.conn.commit()
+        except Exception:
+            return
+        self.collages_worker = bg_job(self.settings, jobfuncs.collages_find_job)
+        self.collages_worker.progress.connect(lambda d, t, m: self.statusBar().showMessage(m, 4000))
+
+        def done(found):
+            if found:
+                log(f"collages: found {len(found):,}")
+                self.collage_repeats_now(found)
+        self.collages_worker.ok.connect(done)
+        self.collages_worker.failed.connect(lambda tb: log(tb))
+        self.collages_worker.start_background(self.settings)
+
+    def collage_repeats_now(self, photo_ids=None):
+        """Tags the repeats on these collages (all of them if None) - one History entry - and works out
+        suggestions again."""
+        import collage
+        try:
+            ids = list(photo_ids) if photo_ids is not None else sorted(collage.collage_ids(self.conn))
+            hits = collage.repeats(self.conn, ids, store.threshold(self.settings, store.get_model(self.conn)))
+            self.conn.commit()
+        except Exception as e:
+            log(f"collage repeats: {e}")
+            return 0
+        if hits:
+            q = ",".join("?" * len(hits))
+            photos = sorted({r[0] for r in self.conn.execute(
+                f"SELECT photo_id FROM faces WHERE id IN ({q})", [f for f, _ in hits])})
+            n = store.tag_collage_repeats(self.conn, photos)
+            if n:
+                self.statusBar().showMessage(f"Collages: tagged {n:,} repeat face{'s' if n != 1 else ''} "
+                                             "with the person already named there (History can undo it)", 10000)
+        self.schedule_regroup()
+        return len(hits)
+
     def start_stats(self):
         w = getattr(self, "stats_worker", None)
         if w and w.isRunning():
@@ -651,6 +701,7 @@ class JobsMixin:
             QTimer.singleShot(3000, self.start_face_details)   # men / unsure and head angle for new faces
             QTimer.singleShot(4000, self.start_content)        # what's in the new photos
             QTimer.singleShot(5000, self.start_looks)          # (1.67) hair & retouching of the new faces
+            QTimer.singleShot(4000, self.start_collages)       # (1.69) new photos with several faces
         nxt = getattr(self, "_after_dupes", None)
         if name == "dupes" and nxt:
             self._after_dupes = None

@@ -153,6 +153,34 @@ Import limit (toolbar)
   ready for the next batch. With a limit set, FaceSort doesn't import anything by
   itself when it starts.
 
+1.69.0
+Collages, quicker scanning, better reference faces.
+Collages - photos made of several pictures (panels, a grid, a before / after):
+- On a collage the same person can appear more than once. Repeats are grouped together even when
+  they're blurry or turned, and a repeat of someone named or suggested on the collage is suggested
+  as them too.
+- Name someone on a collage and the other faces there that repeat them are tagged with them at the
+  same time - the photo only needs the tag once. History can undo it (one entry with the naming).
+- On other photos it's the other way round: two faces on the same photo need a closer match to be
+  grouped together (two people side by side are two people).
+- A photo counts as a collage when its name says so (collage, montage, mosaic, grid, contact sheet,
+  before and after, 4in1...), or it's split into panels - straight gaps or seams across the whole
+  picture - with faces in at least two of them. Seamless collages whose pictures have similar colors
+  at the join can be missed: right-click > "This is a collage" (or "Not a collage") always wins.
+- Photos with two or more faces are checked in the background; repeats on the collages found in
+  your library are tagged with the person already named there (one History entry).
+- Settings > Faces > "Spot collages" (on) turns it off.
+Quicker:
+- All the faces in a photo are read in one go on the graphics card (group shots).
+- A close-up portrait - one big face the detector is sure of - is no longer also searched in 4
+  tiles: about 3x quicker face finding on portrait and model sets (graphics card).
+- Hair & retouching reads 8 faces at a time.
+Better matches:
+- Heavily retouched faces are no longer used as someone's reference faces when they have at least 4
+  natural ones, so they can't pull in other people's retouched faces.
+- People with more than 300 reference faces keep the 300 most varied (every shoot, hair color and
+  angle) instead of a random 300 that a few huge shoots filled.
+
 1.68.0
 Plugins: add your own edit filters and right-click commands, or ones other people share.
 - Settings > Plugins: tick "Allow plugins" (they stay off until you do), then turn each plugin on or

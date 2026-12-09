@@ -1197,11 +1197,14 @@ class FaceEngine:
         img.dark_seen = 1 if DARK_SECOND_LOOK and img.dark_seen != -1 else 0
         found += extra
         out = []
-        for f, work, rot in found:
-            emb, clarity = self.embed_with_clarity(work, [f])[0]
-            if bright is not None and work is img.bgr:
+        reads = embed_found(self.embed_with_clarity, found)          # (1.69) one batch per picture
+        again = [i for i, (_f, work, _r) in enumerate(found) if work is img.bgr] if bright is not None else []
+        bright_reads = dict(zip(again, self.embed_with_clarity(bright, [found[i][0] for i in again]))) if again else {}
+        for i, (f, work, rot) in enumerate(found):
+            emb, clarity = reads[i]
+            if i in bright_reads:
                 # a face in a dark photo: read it from the brightened copy too, keep the clearer
-                e2, c2 = self.embed_with_clarity(bright, [f])[0]
+                e2, c2 = bright_reads[i]
                 if c2 is not None and (clarity is None or c2 > clarity + 0.05):
                     emb, clarity, work = e2, c2, bright
             x, y, fw, fh = _orig_box(f, rot, w, h)
@@ -1218,6 +1221,19 @@ class FaceEngine:
                 "clarity": clarity,
             })
         return img, out
+
+
+def embed_found(fn, found):
+    """(1.69) fn(picture, faces) for every (face, picture, turn) in found, with the faces on the same
+    picture (the photo, a turned copy, a brightened copy) read in one batch. Results in found's order."""
+    groups = {}
+    for i, (f, work, _rot) in enumerate(found):
+        groups.setdefault(id(work), (work, []))[1].append(i)
+    res = [None] * len(found)
+    for work, idx in groups.values():
+        for i, r in zip(idx, fn(work, [found[i][0] for i in idx])):
+            res[i] = r
+    return res
 
 
 def _inter(a, b):
