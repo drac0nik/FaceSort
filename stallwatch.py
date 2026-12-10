@@ -1,7 +1,7 @@
 """Speed report: notices whenever the window stops responding for a moment (a "stall") and
 writes down which part of FaceSort was busy, so slowness on a real library can be tracked down.
 
-A timer on the window ticks every 100 ms. A small helper thread checks the tick; while it's
+A timer on the window ticks every 50 ms. A small helper thread checks the tick; while it's
 late it looks at what the window's thread is running (every 40 ms) and, when the window is
 back, writes one line per stall to speed.log in the data folder:
 
@@ -15,10 +15,12 @@ import sys
 import threading
 import time
 
-MIN_STALL = 0.25        # seconds without a tick before it counts
+TICK_MS = 50            # (1.73: was 100)
+MIN_STALL = 0.15        # seconds without a tick before it counts: about 0.1 s late (1.73: was 0.25)
 SAMPLE = 0.04
 KEEP_LINES = 2000       # speed.log is trimmed to about this many lines
 OURS = os.path.dirname(os.path.abspath(__file__))
+IDLE = ("_read_results (", "_run (stallwatch", "_run (bgread")      # threads that only wait: not worth naming
 
 
 def _frames(frame):
@@ -48,7 +50,7 @@ class StallWatch:
     def start(self, parent):
         from PySide6.QtCore import QTimer
         self.timer = QTimer(parent)
-        self.timer.setInterval(100)
+        self.timer.setInterval(TICK_MS)
         self.timer.timeout.connect(self.tick)
         self.timer.start()
         self.thread.start()
@@ -70,12 +72,21 @@ class StallWatch:
                 continue
             start = self.beat
             counts = collections.Counter()
+            others = collections.Counter()          # (1.73) what the other threads were doing meanwhile
             first = {}
             samples = 0
-            while time.monotonic() - self.beat >= 0.12 and self.beat == start and not self._stop:
-                fr = sys._current_frames().get(self.main_id)
+            names = {th.ident: th.name for th in threading.enumerate()}
+            while time.monotonic() - self.beat >= 0.08 and self.beat == start and not self._stop:
+                frames = sys._current_frames()
+                fr = frames.get(self.main_id)
                 stack = _frames(fr) if fr is not None else []
-                del fr
+                for tid, ofr in frames.items():
+                    if tid in (self.main_id, threading.get_ident()):
+                        continue
+                    ost = _frames(ofr)
+                    if ost and not ost[0].startswith(IDLE):
+                        others[f"{names.get(tid, 'thread')}: {ost[0]}"] += 1
+                del fr, frames
                 samples += 1
                 for depth, name in enumerate(dict.fromkeys(stack)):     # each function once per sample
                     counts[name] += 1
@@ -92,6 +103,11 @@ class StallWatch:
             parts = [f"{n} {int(1000 * took * counts[n] / samples)} ms" for n in busy[:6]]
             line = (time.strftime("%Y-%m-%d %H:%M:%S") + f"  stall {int(took * 1000)} ms  {self._ctx}  ["
                     + "  <  ".join(parts) + "]")
+            # (1.73) a stall with little of FaceSort's own on the window's thread is often another thread
+            # holding Python's lock: say which threads were busy, and in what
+            busy_o = [f"{n} ({k * 100 // samples}%)" for n, k in others.most_common(3) if k >= max(1, samples * 0.4)]
+            if busy_o:
+                line += "  others: " + "; ".join(busy_o)
             self.recent.append(line)
             self._write(line)
 

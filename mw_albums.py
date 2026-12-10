@@ -355,8 +355,14 @@ class AlbumsMixin:
         w = getattr(self, "clip_worker", None)
         if w and w.isRunning():
             return
-        have, total = clip_search.index_counts(self.conn)
-        if have >= total:
+        def todo(c):
+            have, total = clip_search.index_counts(c)
+            return have < total
+        self.check_off_thread("clip", todo, self._start_clip_now)          # (1.73: asked off the window)
+
+    def _start_clip_now(self):
+        w = getattr(self, "clip_worker", None)
+        if w and w.isRunning():
             return
         self.clip_worker = bg_job(self.settings, clip_index_job, role="gpu")
         self.clip_worker.progress.connect(lambda d, t, m: self.statusBar().showMessage(m, 4000))

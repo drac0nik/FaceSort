@@ -205,7 +205,9 @@ def todo(conn, limit=None):
     ready(conn)
     q = f"""SELECT f.id, f.photo_id FROM faces f WHERE f.ignored=0 AND f.frame_t IS NULL AND COALESCE(f.px, 0) >= {MIN_PX}
             AND f.confirmed=0 AND f.id NOT IN (SELECT face_id FROM face_look)"""
-    rows = conn.execute(q).fetchall()
+    rows = conn.execute(q + (f" LIMIT {int(limit)}" if limit else "")).fetchall()
+    if limit and len(rows) >= limit:                 # (1.73) "is there any?" doesn't read them all
+        return rows[:limit]
     rows += conn.execute(f"""SELECT id, photo_id FROM (
             SELECT f.id, f.photo_id, ROW_NUMBER() OVER (PARTITION BY f.person_id
                    ORDER BY COALESCE(f.clarity, 0.5) DESC, f.px DESC) AS n

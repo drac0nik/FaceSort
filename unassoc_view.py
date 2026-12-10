@@ -12,7 +12,7 @@ import os
 import threading
 import time
 
-from PySide6.QtCore import QItemSelection, QItemSelectionModel, QObject, QPoint, QSortFilterProxyModel, Qt, QUrl, Signal
+from PySide6.QtCore import QItemSelection, QItemSelectionModel, QObject, QPoint, QSortFilterProxyModel, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QBrush, QColor, QDesktopServices, QDrag, QKeySequence, QShortcut, QStandardItem, \
     QStandardItemModel
 from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QLineEdit, QMenu, \
@@ -40,6 +40,9 @@ def nice_size(n):
             return f"{n:,} {unit}" if unit == "bytes" else f"{n:,.1f} {unit}".replace(".0 ", " ")
         n /= 1024
     return ""
+
+
+BUILD_CHUNK = 400        # (1.73) rows made between two looks at the window
 
 
 class LeftElide(QStyledItemDelegate):
@@ -78,19 +81,8 @@ class Filter(QSortFilterProxyModel):
             return all(w in hay for w in self.words)
         return True
 
-    def lessThan(self, a, b):
-        oa, ob = a.data(ORDER), b.data(ORDER)
-        if oa is not None and ob is not None:      # group headings keep their order
-            return oa < ob if self.sortOrder() == Qt.AscendingOrder else oa > ob
-        va, vb = a.data(SORT), b.data(SORT)
-        if va is None or vb is None:
-            return (va is None) and (vb is not None)
-        if isinstance(va, str) and isinstance(vb, str):
-            return va.casefold() < vb.casefold()
-        try:
-            return va < vb
-        except TypeError:
-            return str(va) < str(vb)
+    # (1.73) no lessThan of our own: Qt compares the SORT values itself (casefolded text, numbers;
+    # a group heading's is its place in the list). Comparing in Python was 0.1-0.3 s per sort.
 
 
 class List(QTreeView):
@@ -332,14 +324,16 @@ class UnassocView(QWidget):
         return cache[ext]
 
     def build(self):
-        self._syncing = True
-        h = self.view.header()
-        col, order = h.sortIndicatorSection(), h.sortIndicatorOrder()
-        self.view.setSortingEnabled(False)
-        self.model.removeRows(0, self.model.rowCount())
-        self._items = {}
+        """(1.73) The rows are made into a list that isn't shown yet, a few hundred at a time (the
+        window answers in between), then swapped in at once: making 3,000 rows here in one go held
+        the window 0.3-1 s. Until then the list shows what it showed."""
+        self._build_gen = getattr(self, "_build_gen", 0) + 1
+        gen = self._build_gen
+        model = QStandardItemModel(0, len(COLS), self)
+        model.setHorizontalHeaderLabels(COLS)
+        items = {}
         grouped = self.group_box.isChecked()
-        self.view.setRootIsDecorated(grouped)
+        work = []                                  # (parent item or None, key, path)
         if grouped:
             by = {}
             for key, path in self._rows:
@@ -353,16 +347,44 @@ class UnassocView(QWidget):
                 for it in head:
                     it.setFlags(Qt.ItemIsEnabled)
                     it.setData(n, ORDER)
+                    it.setData(n, SORT)
                 f = head[0].font()
                 f.setBold(True)
                 head[0].setFont(f)
-                for key, path in by[g]:
-                    head[0].appendRow(self.row_items(key, path))
-                self.model.appendRow(head)
+                model.appendRow(head)
+                work += [(head[0], key, path) for key, path in by[g]]
         else:
-            for key, path in self._rows:
-                self.model.appendRow(self.row_items(key, path))
+            work = [(None, key, path) for key, path in self._rows]
+        sync = os.environ.get("FACESORT_SYNC_LISTS") == "1" or len(work) <= BUILD_CHUNK
+
+        def step(start=0):
+            if gen != self._build_gen:
+                return                              # (built again meanwhile)
+            end = len(work) if sync else min(len(work), start + BUILD_CHUNK)
+            prev, self._items = self._items, items
+            try:
+                for parent, key, path in work[start:end]:
+                    its = self.row_items(key, path)
+                    (parent.appendRow if parent is not None else model.appendRow)(its)
+            finally:
+                self._items = prev
+            if end < len(work):
+                QTimer.singleShot(0, lambda: step(end))
+                return
+            self._swap_in(model, items, grouped)
+        step()
+
+    def _swap_in(self, model, items, grouped):
+        self._syncing = True
+        h = self.view.header()
+        col, order = h.sortIndicatorSection(), h.sortIndicatorOrder()
+        self.view.setSortingEnabled(False)
+        old, self.model, self._items = self.model, model, items
+        self.view.setRootIsDecorated(grouped)
         self.mark_same()
+        self.proxy.setSourceModel(self.model)
+        if old is not model:
+            old.deleteLater()
         self.view.setSortingEnabled(True)
         self.view.sortByColumn(col, order)
         if grouped:

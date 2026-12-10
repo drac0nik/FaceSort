@@ -22,6 +22,7 @@ The pool
 This module has no Qt in it (the helpers import it). The window side is ProcessWorker in
 ui_common, which looks just like the old background thread (Worker) to the rest of FaceSort.
 """
+import collections
 import heapq
 import importlib
 import itertools
@@ -311,6 +312,35 @@ class Pool:
         self.log = lambda m: None
         import dbgate
         dbgate.share(self.xlock, self.xui, self.xowner)
+        # (1.73) results are taken off the queue and unpacked by a reader thread: a big result read on
+        # the window's thread (the queue reads and unpickles it) froze it for 0.3-0.7 s
+        self.inbox = collections.deque()
+        self._reader = None
+
+    def _read_results(self):
+        while not self.closed:
+            try:
+                tid, kind, data = self.result_q.get(timeout=0.5)
+            except _queue.Empty:
+                continue
+            except (EOFError, OSError, ValueError):
+                if self.closed:
+                    break
+                time.sleep(0.2)
+                continue
+            except Exception:
+                continue
+            if kind == "ok":
+                try:
+                    data = ("ok", pickle.loads(data))
+                except Exception:
+                    data = ("failed", traceback.format_exc())
+            self.inbox.append((tid, kind, data))
+
+    def _start_reader(self):
+        if self._reader is None or not self._reader.is_alive():
+            self._reader = threading.Thread(target=self._read_results, name="helper results", daemon=True)
+            self._reader.start()
 
     # ---- settings
     def configure(self, n_cpu, use_gpu=True):
@@ -428,12 +458,11 @@ class Pool:
     def poll(self, budget=0.02):
         self.ui_active.value = 1 if time.monotonic() - self.last_touch < UI_QUIET else 0
         end = time.monotonic() + budget
+        self._start_reader()
         while time.monotonic() < end:
             try:
-                tid, kind, data = self.result_q.get_nowait()
-            except _queue.Empty:
-                break
-            except (EOFError, OSError):
+                tid, kind, data = self.inbox.popleft()
+            except IndexError:
                 break
             if kind == "device":
                 t = self.tasks.get(tid)
@@ -455,10 +484,7 @@ class Pool:
                 if t["helper"] is not None:
                     t["helper"].tid = None
                 if kind == "ok":
-                    try:
-                        data = pickle.loads(data)
-                    except Exception:
-                        kind, data = "failed", traceback.format_exc()
+                    kind, data = data                 # (unpickled by the reader thread)
             self._call(t, kind, data)
         self._check_helpers()
         self._dispatch()

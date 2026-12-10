@@ -567,8 +567,9 @@ class SettingsDialog(QDialog):
         win = self.parent()
         try:
             person_names = win.people_by_recent()
-            folder_names = [" › ".join(store.category_paths(win.conn).get(k, [])) or v[0]
-                       for k, v in store.folder_tree(win.conn).items() if v[2] is None]
+            cpaths = store.category_paths(win.conn)          # (1.73: once - it was read again for every folder)
+            folder_names = [" › ".join(cpaths.get(k, [])) or v[0]
+                            for k, v in store.folder_tree(win.conn).items() if v[2] is None]
             tag_names = [r[0] for r in win.conn.execute("SELECT name FROM albums ORDER BY tag DESC, name")]
         except Exception:
             person_names, folder_names, tag_names = [], [], []

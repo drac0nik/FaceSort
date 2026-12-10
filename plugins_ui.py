@@ -367,7 +367,11 @@ def run(win, a, what, ident=None):
     if not a.background:
         ctx = plugins.make_action_ctx(a, kind, name, photos, window=win, message=msg,
                                       files_changed=lambda: QTimer.singleShot(0, files_changed))
-        ok, text = plugins.run_action(a, ctx)
+        win._busy_plugin = a.id                  # (1.73) the speed report names a plugin that holds the window
+        try:
+            ok, text = plugins.run_action(a, ctx)
+        finally:
+            win._busy_plugin = None
         show(ok, text)
         return
     import threading
@@ -420,7 +424,11 @@ def run_entry(win, eid):
                       files_changed=lambda: QTimer.singleShot(0, lambda: None if win.busy() else
                                                               win.start_scan(check_only=True)),
                       progress=lambda d, t, text="": None, cancelled=lambda: False)
-    ok, text = plugins.run_action(e, ctx)
+    win._busy_plugin = e.id
+    try:
+        ok, text = plugins.run_action(e, ctx)
+    finally:
+        win._busy_plugin = None
     if text:
         (QMessageBox.information if ok else QMessageBox.warning)(win, e.name, text)
     if not ok and e.plugin.status == "error" and hasattr(win, "plugins_reloaded"):

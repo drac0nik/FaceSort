@@ -153,6 +153,34 @@ Import limit (toolbar)
   ready for the next batch. With a limit set, FaceSort doesn't import anything by
   itself when it starts.
 
+1.73.0
+Speed: the freezes in the speed report (speed.log) of 1.68-1.72, fixed.
+- Settings opens at once: it read your whole folder list again for every folder (up to 4.7 s).
+- Renaming or merging people: the tables that point at a person are indexed, here and in the
+  known-people file (3-4 s before).
+- The viewer's quick preview of a big photo is made on a helper thread too (a file called .jpg that
+  isn't a JPEG held the window 1-1.6 s).
+- Results from the helper processes are unpacked on a helper thread, not the window's.
+- "Is there anything left to do?" (photos not yet described, faces not yet read for hair, collages,
+  the description index) is asked on a helper thread - 0.3-1.5 s each before - through one shared
+  library connection instead of opening a new one each time.
+- The side lists: redrawing them after albums, plugins and other changes is done the background way
+  (worked out on a helper thread, only what changed patched in), and parts of the lists that didn't
+  change are skipped outright.
+- The name dialog shows at once (faces and counts from last time, read again in the background; the
+  first rows straight away, the rest a moment later; their pictures read in one go).
+- Unassociated files: the list is made a few hundred rows at a time and swapped in, and sorted by Qt
+  itself (0.3-1 s before).
+- Unnamed faces per folder (for folder hints), the folder bar above the gallery (kept when the
+  sections are the same), dropped-folder names after each change, the vaults list (indexed), the data
+  folder (no longer asked of Windows for every log line), Show in folder (on a helper thread).
+- Background threads hand back to the window more often.
+- The speed report now notes freezes from about 0.1 s (was 0.25 s), says which other thread was busy
+  when the window's thread wasn't doing anything of FaceSort's, and names a plugin command that's
+  holding the window up (a plugin's own work can't be made quicker by FaceSort - its author can use
+  background=True; PLUGINS.txt says so).
+- Send the new speed.log after a day of use and the next round will go after whatever's left.
+
 1.72.0
 Plugins can read the library, make albums, and add smart groups and sidebar entries (plugin API 2).
 - Permissions: a plugin lists what it wants to be allowed - read the library, make albums, add smart

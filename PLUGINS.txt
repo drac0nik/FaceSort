@@ -156,7 +156,9 @@ on           where it appears, any of:
                "person"  right-click on a person in the sidebar (all their photos)
                "folder"  right-click on a folder in the sidebar (the photos in it)
 background   False: runs straight away on the main thread (fine for quick things and for
-             asking the user something). True: runs on a background thread with a progress
+             asking the user something). The window can't respond until it returns: keep it
+             under about 0.1 s, or ask what you need here and do the work in a background
+             command. (FaceSort's speed report names a plugin that holds the window up.) True: runs on a background thread with a progress
              window and a Cancel button - for anything that can take more than a second or two.
 description  the menu entry's tooltip
 

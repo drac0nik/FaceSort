@@ -19,8 +19,13 @@ def data_dir():
     else:
         base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
     d = os.environ.get("FACESORT_DATA") or os.path.join(base, APP_NAME)
-    os.makedirs(d, exist_ok=True)
+    if d not in _MADE:                 # (1.73) once: asking Windows each time took up to 0.4 s (log lines...)
+        os.makedirs(d, exist_ok=True)
+        _MADE.add(d)
     return d
+
+
+_MADE = set()
 
 
 # ----------------------------------------------------------------- settings
@@ -412,6 +417,14 @@ def connect(path=None):
     conn.execute("""CREATE TABLE IF NOT EXISTS drop_files(id INTEGER PRIMARY KEY, batch REAL, path TEXT UNIQUE,
                     kind TEXT, root TEXT)""")
     _vault_columns(conn)
+    try:                 # (1.73) photos dropped with "remember the folder name": looked for after every change
+        conn.execute("CREATE INDEX IF NOT EXISTS photos_drop_folder ON photos(id) WHERE drop_folder IS NOT NULL")
+    except sqlite3.Error:
+        pass
+    try:                 # (1.73) "which folders are vaults" read every folder (asked often by the lists)
+        conn.execute("CREATE INDEX IF NOT EXISTS categories_vaults ON categories(id) WHERE vault>0")
+    except sqlite3.Error:
+        pass
     if "vault_prev" not in {r[1] for r in conn.execute("PRAGMA table_info(photos)")}:
         _add_column(conn, "ALTER TABLE photos ADD COLUMN vault_prev INTEGER")     # its Sort Later state before a vault hid it
     if "vault_prev" not in {r[1] for r in conn.execute("PRAGMA table_info(faces)")}:
@@ -570,6 +583,15 @@ def connect(path=None):
         conn.execute("ANALYZE")      # lets SQLite pick the right index for each query
         conn.commit()
     conn.execute("CREATE INDEX IF NOT EXISTS photo_people_person ON photo_people(person_id)")
+    # (1.73) every table that points at a person: renaming / merging / deleting someone looked through
+    # each of these whole (and SQLite's own check of what points at a deleted person did too): 3-4 s
+    for tbl, col in (("rejects", "person_id"), ("tattoos", "person_id"), ("tattoo_suggestions", "person_id"),
+                     ("tattoo_rejects", "person_id"), ("categories", "owner_id"), ("bodies", "person_id"),
+                     ("body_suggestions", "person_id"), ("persons", "category_id"), ("photos", "category_id")):
+        try:
+            conn.execute(f"CREATE INDEX IF NOT EXISTS {tbl}_{col}_ix ON {tbl}({col})")
+        except sqlite3.Error:
+            pass
     # (1.61) small indexes of just the faces still waiting for a background look (men / women, clarity):
     # "is there anything left?" was reading every face in the library, often, for an answer of "no"
     conn.execute("CREATE INDEX IF NOT EXISTS faces_male_todo ON faces(id) WHERE male IS NULL AND thumb IS NOT NULL")
@@ -1292,6 +1314,16 @@ def apply_drop_rules(conn, photo_id, path, rules):
         conn.execute("UPDATE photos SET dropped=? WHERE id=?", (batch, photo_id))   # shown in Recently dropped
     apply_drop_folders(conn, [photo_id])
     return True
+
+
+def drop_folder_todo(conn):
+    """(1.73) The photos apply_drop_folders would look at (read only - asked on a helper thread)."""
+    return [r[0] for r in conn.execute(
+        """SELECT ph.id FROM photos ph WHERE ph.drop_folder IS NOT NULL
+           AND (SELECT COUNT(*) FROM (SELECT person_id FROM faces WHERE photo_id=ph.id AND confirmed=1
+                                      AND ignored=0 AND person_id IS NOT NULL
+                                      UNION SELECT person_id FROM photo_people WHERE photo_id=ph.id))
+               > (SELECT COUNT(*) FROM photo_folders WHERE photo_id=ph.id)""")]
 
 
 def apply_drop_folders(conn, photo_ids=None):

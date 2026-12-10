@@ -1115,6 +1115,35 @@ def load_upright(path, side=700):
     return img
 
 
+_UP_POOL = None
+
+
+def upright_async(path, side, on_ready, owner):
+    """(1.73) load_upright on a helper thread: on_ready(QImage) is called on the window's thread when
+    it's there (straight away if it's already loaded). owner: a QObject; nothing is called once it's gone."""
+    img = _FRAMES.get((path, side))
+    if img is not None:
+        on_ready(img)
+        return
+    global _UP_POOL
+    if _UP_POOL is None:
+        from concurrent.futures import ThreadPoolExecutor
+        _UP_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="upright")
+    from PySide6.QtCore import QObject, Signal
+
+    class _Sig(QObject):
+        ready = Signal(object)
+    sig = _Sig(owner)
+    sig.ready.connect(lambda im: (on_ready(im), sig.deleteLater()))
+
+    def done(f):
+        try:
+            sig.ready.emit(f.result())
+        except Exception:                 # (the owner was closed meanwhile)
+            pass
+    _UP_POOL.submit(load_upright, path, side).add_done_callback(done)
+
+
 def framed_pixmap(path, box, w, h, crop=False, side=700):
     """The whole photo fitted into w x h with the face box (normalized x, y, w, h) outlined; crop=True
     fills the square instead (no outline)."""
@@ -1140,6 +1169,43 @@ def framed_pixmap(path, box, w, h, crop=False, side=700):
                            max(4, int(bh * pm.height())), 4, 4)
         qp.end()
     return pm
+
+
+FIRST_ROWS = 60          # (1.73) name picker rows made at once (the rest just after)
+
+
+def _picker_read(c):
+    """Each person's best face (confirmed first) and how many photos they're on."""
+    rep = {pid: fid for pid, fid, _ in c.execute(
+        """SELECT person_id, id, MAX(confirmed * 1000000 + COALESCE(px * score, 0)) FROM faces WHERE ignored=0
+           AND person_id IS NOT NULL GROUP BY person_id""")}
+    counts = dict(c.execute("""SELECT person_id, COUNT(DISTINCT photo_id) FROM (
+                                   SELECT person_id, photo_id FROM faces WHERE ignored=0 AND person_id IS NOT NULL
+                                   UNION SELECT person_id, photo_id FROM photo_people) GROUP BY person_id"""))
+    return rep, counts
+
+
+def _picker_refresh(win, sig):
+    """(1.73) The name picker's faces and counts, read again on a helper thread."""
+    if getattr(win, "_picker_busy", False):
+        return
+    win._picker_busy = True
+    try:
+        if win.conn.in_transaction:
+            win.conn.commit()
+    except Exception:
+        pass
+    import bgread
+
+    def read(c):
+        try:
+            return _picker_read(c)
+        finally:
+            win._picker_busy = False
+
+    def done(got):
+        win._picker_cache = (sig, time.monotonic(), got[0], got[1])
+    bgread.ask(read, done)
 
 
 class PersonPicker(QDialog):
@@ -1209,15 +1275,17 @@ class PersonPicker(QDialog):
         # job changes the library): new people still show at once, a count may lag a little
         sig = (id(getattr(c, "_real", c)), getattr(win, "_data_gen", 0)) + tuple(c.execute("SELECT COUNT(*), MAX(id) FROM persons").fetchone())
         got = getattr(win, "_picker_cache", None)
-        if got and got[0] == sig and time.monotonic() - got[1] < 60:
+        if got and got[0][0] == sig[0]:
+            # (1.73) what was read last time, straight away; read again on a helper thread when it may
+            # have changed (reading it here held the window 0.2-0.5 s each time this opened)
             rep, counts = got[2], got[3]
+            if (got[0] != sig or time.monotonic() - got[1] >= 60) and os.environ.get("FACESORT_SYNC_LISTS") != "1":
+                _picker_refresh(win, sig)
+            elif got[0] != sig:
+                rep, counts = _picker_read(c)
+                win._picker_cache = (sig, time.monotonic(), rep, counts)
         else:
-            rep = {pid: fid for pid, fid, _ in c.execute(        # their best confirmed face (else a suggested one)
-                """SELECT person_id, id, MAX(confirmed * 1000000 + COALESCE(px * score, 0)) FROM faces WHERE ignored=0
-                   AND person_id IS NOT NULL GROUP BY person_id""")}
-            counts = dict(c.execute("""SELECT person_id, COUNT(DISTINCT photo_id) FROM (
-                                           SELECT person_id, photo_id FROM faces WHERE ignored=0 AND person_id IS NOT NULL
-                                           UNION SELECT person_id, photo_id FROM photo_people) GROUP BY person_id"""))
+            rep, counts = _picker_read(c)
             win._picker_cache = (sig, time.monotonic(), rep, counts)
         seen = set()
         hidden = win.hidden_names()
@@ -1300,13 +1368,12 @@ class PersonPicker(QDialog):
             f.setBold(True)
             it.setFont(f)
             self.list.addItem(it)
-        for name, r in ranked[:300]:
-            _, pid, fid, n, where, _u = r
-            icon = self.icon_for(fid) if fid else app_icon("person", "grey")
-            extra = "  ·  ".join(x for x in (f"{n:,} photo{'s' if n != 1 else ''}" if pid else "", where) if x)
-            it = QListWidgetItem(icon, f"{name}\n{extra}" if extra else name)
-            it.setData(Qt.UserRole, ("person", r))
-            self.list.addItem(it)
+        # (1.73) the first rows straight away, the rest (up to 300) a moment later: making 300 rows with
+        # their faces before the window showed took 0.1-0.3 s
+        self._fill_gen = getattr(self, "_fill_gen", 0) + 1
+        self._add_rows(ranked[:FIRST_ROWS])
+        if len(ranked) > FIRST_ROWS:
+            QTimer.singleShot(0, lambda g=self._fill_gen, rest=ranked[FIRST_ROWS:300]: self._add_more(g, rest))
         if self.list.count():
             # the typed name itself if it's someone, else the first match (or "New person")
             people_rows = [i for i in range(self.list.count()) if self.list.item(i).data(Qt.UserRole)[0] == "person"]
@@ -1316,6 +1383,30 @@ class PersonPicker(QDialog):
             self.list.setCurrentRow(row)
         else:
             self.show_person(-1)
+
+    def _add_rows(self, rows):
+        try:
+            if hasattr(self.win, "prefetch_face_pixmaps"):
+                self.win.prefetch_face_pixmaps([r[2] for _n, r in rows if r[2]])
+        except Exception:
+            pass
+        for name, r in rows:
+            _, pid, fid, n, where, _u = r
+            icon = self.icon_for(fid) if fid else app_icon("person", "grey")
+            extra = "  ·  ".join(x for x in (f"{n:,} photo{'s' if n != 1 else ''}" if pid else "", where) if x)
+            it = QListWidgetItem(icon, f"{name}\n{extra}" if extra else name)
+            it.setData(Qt.UserRole, ("person", r))
+            self.list.addItem(it)
+
+    def _add_more(self, gen, rows):
+        if gen != getattr(self, "_fill_gen", 0):
+            return                       # (typed again meanwhile)
+        try:
+            self._add_rows(rows[:FIRST_ROWS])
+        except RuntimeError:             # (closed)
+            return
+        if len(rows) > FIRST_ROWS:
+            QTimer.singleShot(0, lambda: self._add_more(gen, rows[FIRST_ROWS:]))
 
     def _tagging_items(self, faces, photos):
         c = self.win.conn

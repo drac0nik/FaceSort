@@ -333,8 +333,15 @@ class ListsMixin:
             return False
         return False
 
-    def rebuild_tree(self):
-        """Redraw the side lists now (the questions it asks are noted, to read ahead next time)."""
+    def rebuild_tree(self, sync=False):
+        """Redraw the side lists (the questions it asks are noted, to read ahead next time). (1.73) Once
+        the lists have been drawn, it's done the background way (update_lists): read and worked out on
+        a helper thread, then only what changed is patched in - redrawing here took 0.5-3 s on a big
+        library. sync=True: here and now."""
+        if not sync and self.lists_async() and not getattr(self, "_closing", False) \
+                and getattr(self, "_last_parts", None) is not None:
+            self.update_lists(grid=False, stats=False)
+            return
         import listcache
         if isinstance(self.conn, listcache.Recording):
             return self._rebuild_tree()

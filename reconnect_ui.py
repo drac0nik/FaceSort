@@ -2,7 +2,7 @@
 import os
 
 from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QLabel, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
@@ -99,17 +99,23 @@ class ReconnectDialog(QDialog):
         self.tree.blockSignals(False)
 
     def _load_icons(self, start=0):
-        from viewer_parts import framed_pixmap
-        end = min(len(self._icons), start + 12)
-        for it in self._icons[start:end]:
+        """(1.73) The photos are read on helper threads; each icon appears when it's ready (reading
+        them here held the window for 0.4 s and more)."""
+        from viewer_parts import upright_async
+
+        def put(img, it):
             try:
-                pm = framed_pixmap(it.data(0, Qt.UserRole)[3], None, ICON, ICON, crop=True, side=240)
-                if not pm.isNull():
+                if not img.isNull():
+                    pm = QPixmap.fromImage(img).scaled(ICON, ICON, Qt.KeepAspectRatioByExpanding,
+                                                       Qt.SmoothTransformation)
                     it.setIcon(0, QIcon(pm))
             except RuntimeError:          # (the window closed)
+                pass
+        for it in self._icons[start:]:
+            try:
+                upright_async(it.data(0, Qt.UserRole)[3], 240, lambda img, it=it: put(img, it), self)
+            except RuntimeError:
                 return
-        if end < len(self._icons) and self.isVisible() or end < len(self._icons) and start == 0:
-            QTimer.singleShot(0, lambda: self._load_icons(end))
 
     def _changed(self, *_a):
         self._count()

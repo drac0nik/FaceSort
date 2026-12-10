@@ -21,6 +21,19 @@ class DataMixin:
     """Part of MainWindow (see facesort.py): data helpers (photo info, destinations, captions…)."""
 
     # ------------------------------------------------------------------ data helpers
+    def prefetch_face_pixmaps(self, fids):
+        """(1.73) The small face pictures of many faces in one read (300 one-by-one reads opening the
+        name dialog took 0.3 s)."""
+        want = [f for f in dict.fromkeys(fids) if f and f > 0 and self.pix_cache.get(f) is None]
+        for i in range(0, len(want), 900):
+            part = want[i:i + 900]
+            for fid, thumb in self.conn.execute(
+                    f"SELECT id, thumb FROM faces WHERE id IN ({','.join('?' * len(part))})", part):
+                pm = QPixmap()
+                if thumb:
+                    pm.loadFromData(thumb, "JPG")
+                self.pix_cache[fid] = pm
+
     def face_pixmap(self, fid, path=None, want_px=None, face_only=False):
         """A face's picture (or, in the Viewer tab, the whole photo). want_px: the size wanted
         (default: the gallery's thumbnail size); face_only: always the face, even in the Viewer tab."""

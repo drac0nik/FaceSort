@@ -77,7 +77,9 @@ class MainWindow(DataMixin, ListsMixin, GalleryMixin, ActionsMixin, FoldersMixin
         dialogs.gpu_names(wait=False)              # (Settings shows them; asking Windows can take seconds)
         import stallwatch                          # speed report: notes moments the window is slow
         self.stallwatch = stallwatch.StallWatch(os.path.join(store.data_dir(), "speed.log"),
-                                                lambda: f"view={getattr(self, 'view', ('',))[0]}")
+                                                lambda: f"view={getattr(self, 'view', ('',))[0]}"
+                                                + (f" plugin={self._busy_plugin}" if getattr(self, "_busy_plugin", None)
+                                                   else ""))
         if not os.environ.get("FACESORT_NO_STALLWATCH"):
             self.stallwatch.start(self)
         self.cell = int(self.settings.get("thumb_size", 120))
@@ -1489,6 +1491,9 @@ def main():
         import backup
         return backup.backup_now_main()
     sys.excepthook = excepthook
+    # (1.73) background threads hand Python's lock back to the window's thread more often (2 ms, not 5):
+    # the window waits less behind a busy helper thread
+    sys.setswitchinterval(0.002)
     try:
         import faulthandler
         _crash_file = open(log_path(), "a", encoding="utf-8")

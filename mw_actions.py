@@ -65,16 +65,55 @@ class ActionsMixin:
         return self.conn.execute("""SELECT COUNT(*), TOTAL(person_id), TOTAL(cluster), TOTAL(later_cluster)
                                     FROM faces WHERE ignored IN (0, 5) AND confirmed=0""").fetchone()
 
+    def _drop_folders_check(self):
+        """Dropped folder names, for people just tagged. (1.73) Which photos need it is asked on a helper
+        thread; only those are then filed here (looking through every dropped photo after each change
+        held the window 0.1-0.8 s)."""
+        if os.environ.get("FACESORT_SYNC_LISTS") == "1":
+            try:
+                if store.apply_drop_folders(self.conn):
+                    self._data_gen = getattr(self, "_data_gen", 0) + 1
+            except Exception as e:
+                log(f"drop folders: {e}")
+            return
+        if getattr(self, "_drop_busy", False):
+            self._drop_again = True
+            return
+        self._drop_busy = True
+        try:
+            if self.conn.in_transaction:
+                self.conn.commit()
+        except Exception:
+            pass
+        import bgread
+
+        def ask(c):
+            try:
+                return store.drop_folder_todo(c)
+            except Exception:
+                self._drop_busy = False
+                raise
+
+        def done(ids):
+            self._drop_busy = False
+            if ids and not getattr(self, "_closing", False):
+                try:
+                    if store.apply_drop_folders(self.conn, ids):
+                        self._data_gen = getattr(self, "_data_gen", 0) + 1
+                        self.update_lists()
+                except Exception as e:
+                    log(f"drop folders: {e}")
+            if getattr(self, "_drop_again", False):
+                self._drop_again = False
+                self._drop_folders_check()
+        bgread.ask(ask, done)
+
     def after_change(self, regroup=True, defer=False):
         """Bring the window up to date after a change. defer=True: the change is already shown
         where you're working (e.g. a confirmed face); the rest catches up a moment later, once
         you pause, so quick keypresses never wait for it."""
         self.flush_history()
-        try:
-            if store.apply_drop_folders(self.conn):     # dropped folder names, for people just tagged
-                self._data_gen = getattr(self, "_data_gen", 0) + 1
-        except Exception as e:
-            log(f"drop folders: {e}")
+        self._drop_folders_check()
         self._remember_dirty = True              # saved to the known-people file a little later
         self._am_dirty = True                    # (1.61) auto-move takes another look
         self.remember_timer.start()
@@ -1160,6 +1199,13 @@ class ActionsMixin:
 
     def build_folder_bar(self):
         """The bar of buttons above the gallery: one per folder section (jump to it, drop onto it)."""
+        # (1.73) the same sections as shown (a change elsewhere, a regroup...): the buttons stay - making
+        # them all again took 0.3-0.4 s each time the gallery refreshed
+        heads0 = [(i, r[1], r[2] if isinstance(r[2], tuple) else None) for i, r in enumerate(self.model.rows) if r[0] == 0]
+        sig = (tuple(self.view) if self.view else None, tuple(heads0))
+        if sig == getattr(self, "_bar_sig", None) and self.folder_bar.count():
+            return
+        self._bar_sig = sig
         while self.folder_bar.count():
             w = self.folder_bar.takeAt(0).widget()
             if w:
@@ -1491,16 +1537,33 @@ class ActionsMixin:
         key = (self._data_gen, self.conn_id(), self.conn.total_changes)
         if getattr(self, "_unnamed_key", None) == key:
             return
-        dirs, counts = {}, {}
-        sep = os.sep
-        for pid, path, n in self.conn.execute(
-                """SELECT f.photo_id, ph.path, COUNT(*) FROM faces f INDEXED BY faces_cover
-                   JOIN photos ph ON ph.id = f.photo_id
-                   WHERE f.person_id IS NULL AND f.ignored = 0 GROUP BY f.photo_id"""):
-            d = path.rpartition(sep)[0]
-            dirs[pid] = d
-            counts[d] = counts.get(d, 0) + n
-        self._dirs, self._unnamed, self._unnamed_key = dirs, counts, key
+        # (1.73) after the first read, a change is read again on a helper thread and the last answer is
+        # used meanwhile (it only steers folder hints): reading it here after every change took 0.1-0.4 s
+        if getattr(self, "_dirs", None) is not None and key[1] == getattr(self, "_unnamed_key", (None, None, 0))[1] \
+                and os.environ.get("FACESORT_SYNC_LISTS") != "1":
+            if not getattr(self, "_unnamed_busy", False):
+                self._unnamed_busy = True
+                try:
+                    if self.conn.in_transaction:
+                        self.conn.commit()
+                except Exception:
+                    pass
+                import bgread
+
+                def done(got, key=key):
+                    self._unnamed_busy = False
+                    self._dirs, self._unnamed = got
+                    self._unnamed_key = key
+
+                def failed_too(c):
+                    try:
+                        return _unnamed_read(c)
+                    finally:
+                        self._unnamed_busy = False      # (also when the read fails: asked again next time)
+                bgread.ask(failed_too, done)
+            return
+        self._dirs, self._unnamed = _unnamed_read(self.conn)
+        self._unnamed_key = key
 
     def photo_dirs(self):
         """{photo id: folder} of the photos with unnamed faces (what the folder hints need)."""
@@ -1712,3 +1775,21 @@ class ActionsMixin:
             out.append((0, f"{label}   ·   {len(groups[key]):,}", ("pf", key, person_id), 1))
             out += groups[key]
         return out
+
+
+def _unnamed_read(conn):
+    """{photo id: folder} of the photos with unnamed faces, and unnamed faces per folder."""
+    dirs, counts = {}, {}
+    sep = os.sep
+    for pid, path, n in conn.execute(
+            """SELECT f.photo_id, ph.path, COUNT(*) FROM faces f INDEXED BY faces_cover
+               JOIN photos ph ON ph.id = f.photo_id
+               WHERE f.person_id IS NULL AND f.ignored = 0 GROUP BY f.photo_id"""):
+        d = path.rpartition(sep)[0]
+        dirs[pid] = d
+        counts[d] = counts.get(d, 0) + n
+    try:
+        conn.commit()
+    except Exception:
+        pass
+    return dirs, counts

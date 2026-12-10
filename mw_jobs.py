@@ -49,6 +49,37 @@ class JobsMixin:
                 return True
         return bool(getattr(self, "regroup_timer", None) and self.regroup_timer.isActive())
 
+    def check_off_thread(self, name, check, then):
+        """(1.73) "Is there anything to do?" asked on a helper thread with its own connection, then
+        then() on the window's thread if there is. Asking here took 0.3-1.5 s on a big library (photos
+        not yet described, faces not yet read...)."""
+        if os.environ.get("FACESORT_SYNC_LISTS") == "1":          # (tests: at once)
+            if check(self.conn):
+                then()
+            return
+        busy = self.__dict__.setdefault("_checks_busy", set())
+        if name in busy:
+            return
+        busy.add(name)
+        try:
+            if self.conn.in_transaction:
+                self.conn.commit()
+        except Exception:
+            pass
+
+        import bgread
+
+        def ask(c):
+            try:
+                return bool(check(c))
+            finally:
+                busy.discard(name)
+
+        def done(found):
+            if found and not getattr(self, "_closing", False):
+                then()
+        bgread.ask(ask, done)
+
     def bg_tick(self):
         """Start the next startup check once everything else has finished."""
         if getattr(self, "_closing", False) or not self._bg_queue:
@@ -227,9 +258,14 @@ class JobsMixin:
         w = getattr(self, "content_worker", None)
         if w and w.isRunning():
             return
-        if not self.conn.execute("""SELECT 1 FROM photos ph LEFT JOIN photo_content pc ON pc.photo_id=ph.id
-                                    WHERE pc.photo_id IS NULL AND ph.error IS NULL AND ph.is_video=0
-                                    AND COALESCE(ph.is_other, 0)=0 LIMIT 1""").fetchone():
+        self.check_off_thread("content", lambda c: c.execute(
+            """SELECT 1 FROM photos ph LEFT JOIN photo_content pc ON pc.photo_id=ph.id
+               WHERE pc.photo_id IS NULL AND ph.error IS NULL AND ph.is_video=0
+               AND COALESCE(ph.is_other, 0)=0 LIMIT 1""").fetchone(), self._start_content_now)
+
+    def _start_content_now(self):
+        w = getattr(self, "content_worker", None)
+        if w and w.isRunning():
             return
         self.content_worker = bg_job(self.settings, jobfuncs.content_job, role="gpu")
         self.content_worker.progress.connect(lambda d, t, m: self.statusBar().showMessage(m, 4000))
@@ -425,11 +461,11 @@ class JobsMixin:
         w = getattr(self, "looks_worker", None)
         if w and w.isRunning():
             return
-        try:
-            if not looks.todo(self.conn, limit=1):
-                return
-            self.conn.commit()
-        except Exception:
+        self.check_off_thread("looks", lambda c: looks.todo(c, limit=1), self._start_looks_now)
+
+    def _start_looks_now(self):
+        w = getattr(self, "looks_worker", None)
+        if w and w.isRunning():
             return
         self.looks_worker = bg_job(self.settings, jobfuncs.looks_job, role="gpu")
         self.looks_worker.progress.connect(lambda d, t, m: self.statusBar().showMessage(m, 4000))
@@ -461,12 +497,11 @@ class JobsMixin:
         if w and w.isRunning():
             return
         import collage
-        try:
-            if not collage.todo(self.conn, limit=1):
-                self.conn.commit()
-                return
-            self.conn.commit()
-        except Exception:
+        self.check_off_thread("collages", lambda c: collage.todo(c, limit=1), self._start_collages_now)
+
+    def _start_collages_now(self):
+        w = getattr(self, "collages_worker", None)
+        if w and w.isRunning():
             return
         self.collages_worker = bg_job(self.settings, jobfuncs.collages_find_job)
         self.collages_worker.progress.connect(lambda d, t, m: self.statusBar().showMessage(m, 4000))

@@ -69,6 +69,10 @@ CREATE TABLE IF NOT EXISTS face_names(          -- faces you confirmed: who is w
     path TEXT NOT NULL, x REAL, y REAL, w REAL, h REAL, t REAL, name TEXT NOT NULL,
     PRIMARY KEY(path, x, y, t)
 );
+-- (1.73) renaming someone looked through each of these whole (2.7 s)
+CREATE INDEX IF NOT EXISTS photo_tags_name ON photo_tags(name);
+CREATE INDEX IF NOT EXISTS tattoo_marks_name ON tattoo_marks(name);
+CREATE INDEX IF NOT EXISTS tattoo_rejects_name ON tattoo_rejects(name);
 """
 
 # tables keyed by photo path (moved / renamed together; copied to the Photos library's reference file)

@@ -26,6 +26,7 @@ from viewer_edit import ViewerEditMixin
 
 
 _DECODE = ThreadPoolExecutor(max_workers=2, thread_name_prefix="picture")    # (1.44.2) pictures decode off the window
+_PREVIEW = ThreadPoolExecutor(max_workers=1, thread_name_prefix="preview")      # (1.73) the quick preview too
 PICTURE_CACHE = 6                        # decoded pictures kept (the ones next to you are read ahead)
 QUICK_PREVIEW_BYTES = 3 << 20            # a JPEG bigger than this shows a quick preview while it decodes
 
@@ -52,6 +53,7 @@ def decode_picture(path, frame_t, low_light, is_video, boxes, max_side=4096):
 
 class _Decoded(QObject):
     done = Signal(object, object, object)          # key, (QImage, w, h) or None, error text
+    preview = Signal(object, object)               # (1.73) key, (QImage, w, h) - the quick preview
 
 
 class LegendScroll(QScrollArea):
@@ -1736,6 +1738,7 @@ class PhotoViewer(ViewerEditMixin, QWidget):
         if d is None:
             self._dec = d = _Decoded(self)
             d.done.connect(self._picture_ready)
+            d.preview.connect(self._preview_ready)
             self._img_cache, self._img_futures = OrderedDict(), {}
         return d
 
@@ -1827,16 +1830,32 @@ class PhotoViewer(ViewerEditMixin, QWidget):
             return
         self._loading = True
         self._submit_decode(key, boxes, self.is_video)
-        # meanwhile: a big JPEG shows a quick small preview (decoded at 1/8 size - a few milliseconds)
+        # meanwhile: a big JPEG shows a quick small preview (decoded at 1/8 size). (1.73) On its own
+        # thread too: a file named .jpg that isn't a JPEG has no quick path, and took 1-1.6 s here
         try:
             if (not self.is_video and os.path.splitext(self.path)[1].lower() in (".jpg", ".jpeg")
                     and (fsx.size(self.path) or 0) > QUICK_PREVIEW_BYTES):
-                img, w, h = decode_picture(self.path, None, 0, False, boxes, max_side=640)
-                if getattr(self, "_loading", False):
-                    self.image, self._full_w, self._full_h = img, w, h
+                d = self._decoder()
+                pfut = _PREVIEW.submit(decode_picture, self.path, None, 0, False, boxes, 640)
+
+                def preview_done(f, key=key, d=d):
+                    try:
+                        d.preview.emit(key, f.result())
+                    except Exception:
+                        pass
+                pfut.add_done_callback(preview_done)
         except Exception:
             pass
         QTimer.singleShot(150, self.read_ahead)
+
+    def _preview_ready(self, key, res):
+        """(1.73) The quick preview: shown only if the full picture isn't there yet."""
+        if key == getattr(self, "_want_key", None) and getattr(self, "_loading", False) and res:
+            self.image, self._full_w, self._full_h = res
+            try:
+                self.canvas.update()
+            except Exception:
+                pass
 
     def show_frame(self, t):
         if self.player and self.media.currentIndex() in (1, 2):

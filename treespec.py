@@ -15,6 +15,7 @@ import time
 ROLE_USER = 0x0100                 # Qt.UserRole
 ROLE_SIG = ROLE_USER + 20          # a row's look, as one number: unchanged rows are skipped quickly
 ROLE_NUM = ROLE_USER + 2           # a group's number in the list
+ROLE_SUB = ROLE_USER + 21          # (1.73) the row and everything under it as one number (unchanged: skipped)
 
 # Qt enum values used as plain numbers here (this module doesn't import Qt)
 F_NONE, F_SELECTABLE, F_EDITABLE, F_DRAG, F_DROP, F_CHECK, F_ENABLED = 0, 1, 2, 4, 8, 16, 32
@@ -23,7 +24,7 @@ F_DEFAULT = F_SELECTABLE | F_DRAG | F_DROP | F_CHECK | F_ENABLED      # a new QT
 
 class Row:
     """Stands in for a QTreeWidgetItem while the lists are worked out (the same calls)."""
-    __slots__ = ("txt", "tip", "icon", "fg", "bold", "flg", "dat", "kids", "exp", "par")
+    __slots__ = ("txt", "tip", "icon", "fg", "bold", "flg", "dat", "kids", "exp", "par", "_sig", "sub")
 
     def __init__(self, texts=("",)):
         self.txt = texts[0] if texts else ""
@@ -36,6 +37,8 @@ class Row:
         self.kids = []
         self.exp = None                 # expanded when first shown (None: as Qt does)
         self.par = None
+        self._sig = None                # (1.73) worked out once (on the background thread, by digest)
+        self.sub = None                 # (1.73) this row and everything under it, as one number
 
     # -- the QTreeWidgetItem calls the list code makes
     def text(self, _col=0):
@@ -109,14 +112,19 @@ class Row:
     def sig(self):
         """Everything but the text and the group number (those change for every group below one that's
         named - just the text and number are set then)."""
-        return hash((self.tip, self.icon, self.fg, self.bold, self.flg,
-                     tuple(sorted((r, _hashable(v)) for r, v in self.dat.items() if r != ROLE_NUM))))
+        if self._sig is None:
+            self._sig = hash((self.tip, self.icon, self.fg, self.bold, self.flg,
+                              tuple(sorted((r, _hashable(v)) for r, v in self.dat.items() if r != ROLE_NUM))))
+        return self._sig
 
 
 def digest(tops):
-    """One number for everything the lists show (to skip patching when nothing changed)."""
+    """One number for everything the lists show (to skip patching when nothing changed). (1.73) Also
+    gives every row its .sub - the row and all under it as one number - so patching skips whole
+    unchanged parts of the lists (it's worked out here, on the background thread)."""
     def walk(r):
-        return (r.txt, r.sig(), r.exp, tuple(walk(k) for k in r.kids))
+        r.sub = hash((r.txt, r.sig(), r.exp, r.dat.get(ROLE_NUM), tuple(walk(k) for k in r.kids)))
+        return r.sub
     return hash(tuple((n, tuple(walk(r) for r in tops.get(n, ()))) for n in sorted(tops)))
 
 
@@ -169,6 +177,8 @@ class Applier:
         self._set(it, r, True)
         for k in r.kids:
             it.addChild(self.make(k))
+        if r.sub is not None:
+            it.setData(0, ROLE_SUB, r.sub)
         return it
 
     def _expand_new(self, it, r):
@@ -208,6 +218,8 @@ class Applier:
                 take(j)
                 insert(pos, it)
                 it.setExpanded(exp)
+            if r.sub is not None and it.data(0, ROLE_SUB) == r.sub:
+                continue                                   # (1.73) this row and all under it: unchanged
             if it.data(0, ROLE_SIG) != r.sig():
                 self._set(it, r, False)
             elif it.text(0) != r.txt:                      # (just the count / number)
@@ -219,6 +231,8 @@ class Applier:
                 self.icon_wait.append((it, r.icon[1]))
             if r.kids or it.childCount():
                 self.sync(it, r.kids, it.childCount, it.child, it.takeChild, it.insertChild, it.addChild)
+            if r.sub is not None:
+                it.setData(0, ROLE_SUB, r.sub)
 
     def sync_tree(self, tw, rows):
         self.sync(None, rows, tw.topLevelItemCount, tw.topLevelItem, tw.takeTopLevelItem, tw.insertTopLevelItem,

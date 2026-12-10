@@ -29,7 +29,7 @@ try:                                     # video playback (Qt's own player, FFmp
 except Exception:
     MEDIA_OK = False
 SPEEDS = (0.1, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 4.0)
-APP_VERSION = "1.72.0"
+APP_VERSION = "1.73.0"
 IDLE_REDRAW = 1.0       # seconds without a key / click before the sidebar and lists are fully redrawn when they
                         # can't be read ahead (1.45.3: 2.5; 1.50.3: 1.0)
 APPLY_QUIET = 0.35      # (1.50.3) numbers read ahead are swapped into the lists at a pause this long
@@ -101,8 +101,23 @@ def show_in_folder(path, also=()):
         folder = os.path.dirname(path)
         names = [os.path.basename(path)] + [os.path.basename(os.path.normpath(a)) for a in also
                                             if os.path.dirname(os.path.normpath(a)) == folder]
-        if not _win_select(folder, names):
-            subprocess.Popen(f'explorer /select,"{path}"')
+
+        def work():          # (1.73) on a helper thread: Explorer can take a second to answer
+            import ctypes
+            try:
+                ctypes.windll.ole32.CoInitialize(None)
+            except Exception:
+                pass
+            try:
+                if not _win_select(folder, names):
+                    subprocess.Popen(f'explorer /select,"{path}"')
+            finally:
+                try:
+                    ctypes.windll.ole32.CoUninitialize()
+                except Exception:
+                    pass
+        import threading
+        threading.Thread(target=work, daemon=True, name="show in folder").start()
     elif sys.platform == "darwin":
         subprocess.Popen(["open", "-R", path])
     else:
