@@ -627,22 +627,39 @@ def tattoo_search(conn, settings, person_ids=None, progress=lambda d, t, m: None
         if todo:
             work.append((photo_id, path, todo))
     stats["photos"] = len(work)
+    # (1.71) likely photos first, so matches show up early: the folders the marked photos are in, then
+    # photos with faces nobody is named on yet, then the rest
+    mark_dirs = {os.path.dirname(path) for _t, _p, _ph, path, *_ in marks}
+    unnamed = {r[0] for r in conn.execute("SELECT DISTINCT photo_id FROM faces WHERE confirmed=0 AND ignored IN (0, 4)")}
+    work.sort(key=lambda w: (0 if os.path.dirname(w[1]) in mark_dirs else 1 if w[0] in unnamed else 2))
+    # (1.71) where the people finder has found people, only the area around them is read
+    people = {}
+    if settings.get("tattoo_people_only", True) and work:
+        ids = [w[0] for w in work]
+        for i in range(0, len(ids), 900):
+            chunk = ids[i:i + 900]
+            for ph, x, y, w, h in conn.execute(f"SELECT photo_id, x, y, w, h FROM bodies WHERE photo_id IN "
+                                               f"({','.join('?' * len(chunk))})", chunk):
+                people.setdefault(ph, []).append((x, y, w, h))
+    conn.commit()
 
     def run(item):
         photo_id, path, todo = item
         try:
-            feats = tattoo.photo_features(path)
+            feats = tattoo.photo_features(path, people.get(photo_id))
         except Exception:
             feats = None
         best = {}
         if feats is not None:
+            index = tattoo.PhotoIndex(feats[1])           # (1.71) once per photo, not once per mark
             for smp in todo:
-                m = tattoo.match(smp, feats, min_inl)
+                m = tattoo.match(smp, feats, min_inl, index=index)
                 if m and m[0] > best.get(smp.person_id, (0,))[0]:
                     best[smp.person_id] = (*m, kind_of.get(smp.tattoo_id, "tattoo"))
         return photo_id, [s.tattoo_id for s in todo], best
 
-    threads = max(1, int(settings.get("threads", 2)))
+    # (1.71) a search you start yourself: every core but one (it was the background "threads" setting)
+    threads = max(1, int(settings.get("threads", 2)), min(12, (os.cpu_count() or 2) - 1))
     done = 0
     with ThreadPoolExecutor(max_workers=threads) as ex:
         it = iter(work)

@@ -153,6 +153,19 @@ Import limit (toolbar)
   ready for the next batch. With a limit set, FaceSort doesn't import anything by
   itself when it starts.
 
+1.71.0
+Quicker tattoo and jewelry search.
+- Only the area around the people is read, where the people finder has found people (a tattoo is on
+  a person): about 2.5x quicker per photo with one person in it, and fewer stray matches on
+  backgrounds. Photos it hasn't looked at, or found nobody in, are still searched whole. Settings >
+  "Search for tattoos only around the people in a photo" (on) turns it off.
+- Each photo is prepared once for all your marks instead of once per mark: comparing is about 2x
+  quicker. A borderline match now also gets the same answer every time (it could come and go before).
+- The search uses every processor core but one (it used the background "threads" setting, at most 4).
+- Likely photos are searched first, so matches show up early: the folders your marked photos are in,
+  then photos with faces nobody is named on yet.
+- Strictness is unchanged: the same full check decides every match.
+
 1.70.0
 Fewer split groups, longer videos, upside-down faces, shoot evidence.
 - Unnamed groups: one person is often split over two or more groups. Groups that are each other's

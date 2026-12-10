@@ -16,6 +16,8 @@ import engine
 SEARCH_SIDE = 1400     # photos are searched at this size
 SAMPLE_SIDE = 2400     # marked tattoos are read at higher detail
 MIN_KEYPOINTS = 15     # a mark with fewer features than this is too plain to match
+PEOPLE_MARGIN = 0.15   # (1.71) the area searched: the people finder's body boxes, this much bigger each way
+PEOPLE_MAX_SHARE = 0.75  # ...not worth cutting out when it's more than this share of the photo
 
 
 class Sample:
@@ -81,26 +83,66 @@ def make_sample(path, box, tattoo_id=0, person_id=0, photo_id=0):
     return Sample(tattoo_id, person_id, photo_id, pts, desc, crop.shape[1], crop.shape[0])
 
 
-def photo_features(path):
+def people_area(boxes, margin=PEOPLE_MARGIN):
+    """(1.71) The part of a photo with people in it: (x0, y0, x1, y1) fractions around the body boxes
+    the people finder found (each made a bit bigger), or None to search the whole photo (no boxes,
+    or the people fill most of it anyway)."""
+    if not boxes:
+        return None
+    x0 = min(b[0] - b[2] * margin for b in boxes)
+    y0 = min(b[1] - b[3] * margin for b in boxes)
+    x1 = max(b[0] + b[2] * (1 + margin) for b in boxes)
+    y1 = max(b[1] + b[3] * (1 + margin) for b in boxes)
+    x0, y0, x1, y1 = max(0.0, x0), max(0.0, y0), min(1.0, x1), min(1.0, y1)
+    if x1 - x0 <= 0.02 or y1 - y0 <= 0.02 or (x1 - x0) * (y1 - y0) > PEOPLE_MAX_SHARE:
+        return None
+    return x0, y0, x1, y1
+
+
+def photo_features(path, people=None):
+    """(points, descriptors, width, height) of a photo at SEARCH_SIDE. people: body boxes (fractions)
+    from the people finder - (1.71) only the area around them is read (a tattoo is on a person), with
+    the points placed on the whole photo as before."""
     img = engine.load_image(path, max_side=SEARCH_SIDE).bgr
+    H, W = img.shape[:2]
+    area = people_area(people) if people else None
+    ox = oy = 0
+    if area:
+        ox, oy = int(area[0] * W), int(area[1] * H)
+        img = img[oy:int(np.ceil(area[3] * H)), ox:int(np.ceil(area[2] * W))]
     kp, desc = _sift().detectAndCompute(_gray(img), None)
     desc = _root(desc)
     if desc is None or len(kp) < 10:
         return None
-    return np.float32([p.pt for p in kp]), desc, img.shape[1], img.shape[0]
+    return np.float32([(p.pt[0] + ox, p.pt[1] + oy) for p in kp]), desc, W, H
+
+
+class PhotoIndex:
+    """(1.71) A photo's descriptors made searchable once, for every mark checked against it (they
+    were re-indexed for each mark): about 2x quicker comparing, and the same mark on the same photo
+    now always gets the same answer (re-indexing for each check made borderline matches come and go)."""
+
+    def __init__(self, desc):
+        self.m = cv2.FlannBasedMatcher(dict(algorithm=1, trees=4), dict(checks=48))
+        self.m.add([desc])
+        self.m.train()
+
+    def knn(self, query):
+        return self.m.knnMatch(query, k=2)
 
 
 DEFAULT_MIN_INLIERS = 14   # tested: 0 false matches on look-alike tattoos (worst wrong match scored 10)
 
 
-def match(sample, feats, min_inliers=DEFAULT_MIN_INLIERS):
-    """Look for the sample in a photo's features. Returns (inliers, box) or None.
+def match(sample, feats, min_inliers=DEFAULT_MIN_INLIERS, index=None):
+    """Look for the sample in a photo's features (index: the photo's PhotoIndex, to reuse it).
+    Returns (inliers, box) or None.
     box = normalized x, y, w, h of the tattoo in that photo."""
     pts, desc, W, H = feats
     if len(desc) < 2:
         return None
     try:
-        pairs = _matcher().knnMatch(sample.desc, desc, k=2)
+        pairs = index.knn(sample.desc) if index is not None else _matcher().knnMatch(sample.desc, desc, k=2)
     except cv2.error:
         return None
     good = [m for m in (p for p in pairs if len(p) == 2) if m[0].distance < 0.8 * m[1].distance]

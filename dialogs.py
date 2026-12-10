@@ -267,6 +267,12 @@ class SettingsDialog(QDialog):
         tw2.setLayout(tl2)
         tl2.setContentsMargins(0, 0, 0, 0)
         form.addRow("Tattoo matching:", tw2)
+        self.cb_tat_people = QCheckBox("Search for tattoos only around the people in a photo (quicker)")
+        self.cb_tat_people.setChecked(bool(self.s.get("tattoo_people_only", True)))
+        self.cb_tat_people.setToolTip("Where the people finder has found people, the tattoo search reads only the "
+                                      "area around them.\nPhotos it hasn't looked at, or found nobody in, are "
+                                      "still searched whole.")
+        form.addRow("", self.cb_tat_people)
         self.cb_side = QCheckBox("Also look for faces in sideways photos (photos turned without a rotation flag)")
         self.cb_side.setChecked(self.s.get("look_sideways", True))
         self.cb_side.setToolTip("Photos where no face is found with confidence are also checked turned left and right.\n"
@@ -771,6 +777,7 @@ class SettingsDialog(QDialog):
         s["pose_on"] = self.cb_pose.isChecked()
         s["background_cpu"] = "gentle" if self.cb_gentle.isChecked() else "full"
         s["tattoo_min_inliers"] = self.tat.value()
+        s["tattoo_people_only"] = self.cb_tat_people.isChecked()
         s["keywords_all_people"] = self.cb_kw.isChecked()
         s["folder_hints"] = self.cb_folders.isChecked()
         s["import_into_library"] = self.cb_import_lib.isChecked()
