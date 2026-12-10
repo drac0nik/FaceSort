@@ -801,41 +801,22 @@ class ActionsMixin:
         return int(row[0]), int(row[1] or 0), int(row[2] or 0)
 
     # ------------------------------------------------- (1.59) import progress
+    def drop_progress_later(self, batch, on_text):
+        """(1.73) drop_progress_text read on a helper thread (during a scan it was read here every 200
+        photos: 0.3-1 s each time)."""
+        sq = self.sorted_photo_sql()
+        scan = getattr(self, "_scan_eta", None) if self.busy() and getattr(self, "_job", None) == "scan" else None
+        import bgread
+        bgread.ask(lambda c: _drop_progress(c, batch, sq, scan), lambda p: on_text(_drop_progress_text(p)))
+
     def drop_progress(self, batch):
         """How far along a drop is: {"total", "sorted", "groups", "suggestions", "nofaces", "others",
         "scan": (done, total, seconds left) or None}."""
-        c = self.conn
-        sq = self.sorted_photo_sql()
-        total, done = c.execute(f"""SELECT COUNT(*), TOTAL(CASE WHEN {sq} THEN 1 ELSE 0 END) FROM photos ph
-                                    WHERE ph.dropped=? AND ph.error IS NULL""", (batch,)).fetchone()
-        groups, sugg = c.execute("""SELECT COUNT(DISTINCT CASE WHEN f.person_id IS NULL THEN f.cluster END),
-                                           TOTAL(CASE WHEN f.person_id IS NOT NULL AND f.confirmed=0 THEN 1 ELSE 0 END)
-                                    FROM faces f JOIN photos ph ON ph.id=f.photo_id
-                                    WHERE ph.dropped=? AND f.ignored=0""", (batch,)).fetchone()
-        nof, oth = c.execute(f"""SELECT TOTAL(CASE WHEN COALESCE(ph.is_other, 0)=0 AND ph.nfaces=0 THEN 1 ELSE 0 END),
-                                        TOTAL(CASE WHEN ph.is_other=1 THEN 1 ELSE 0 END)
-                                 FROM photos ph WHERE ph.dropped=? AND ph.error IS NULL AND NOT {sq}""",
-                             (batch,)).fetchone()
         scan = getattr(self, "_scan_eta", None) if self.busy() and getattr(self, "_job", None) == "scan" else None
-        return {"total": total, "sorted": int(done), "groups": groups, "suggestions": int(sugg),
-                "nofaces": int(nof), "others": int(oth), "scan": scan}
+        return _drop_progress(self.conn, batch, self.sorted_photo_sql(), scan)
 
     def drop_progress_text(self, batch):
-        p = self.drop_progress(batch)
-        parts = []
-        if p["scan"]:
-            d, t, left = p["scan"]
-            parts.append(f"Scanning {d:,} / {t:,}" + (f" (about {_ago(left)} left)" if left else ""))
-        pct = 100 * p["sorted"] // p["total"] if p["total"] else 0
-        parts.append(f"Sorted {p['sorted']:,} of {p['total']:,} ({pct}%)")
-        left = [(p["groups"], "group", "groups", "to name"), (p["suggestions"], "suggestion", "suggestions", "to confirm"),
-                (p["nofaces"], "photo", "photos", "with no faces"), (p["others"], "other file", "other files", "")]
-        rest = [f"{n:,} {one if n == 1 else many}" + (f" {what}" if what else "") for n, one, many, what in left if n]
-        if rest:
-            parts.append("left: " + ", ".join(rest))
-        elif p["total"] and p["sorted"] >= p["total"]:
-            parts.append("all sorted - Done checking when you're happy")
-        return " · ".join(parts)
+        return _drop_progress_text(self.drop_progress(batch))
 
     # ------------------------------------------------- (1.59) biggest jobs first
     def next_task(self, skip=()):
@@ -1539,6 +1520,8 @@ class ActionsMixin:
             return
         # (1.73) after the first read, a change is read again on a helper thread and the last answer is
         # used meanwhile (it only steers folder hints): reading it here after every change took 0.1-0.4 s
+        if getattr(self, "_dirs", None) is None and os.environ.get("FACESORT_SYNC_LISTS") != "1":
+            self._dirs, self._unnamed, self._unnamed_key = {}, {}, (None, key[1], -1)    # (first read: there too)
         if getattr(self, "_dirs", None) is not None and key[1] == getattr(self, "_unnamed_key", (None, None, 0))[1] \
                 and os.environ.get("FACESORT_SYNC_LISTS") != "1":
             if not getattr(self, "_unnamed_busy", False):
@@ -1778,18 +1761,36 @@ class ActionsMixin:
 
 
 def _unnamed_read(conn):
-    """{photo id: folder} of the photos with unnamed faces, and unnamed faces per folder."""
-    dirs, counts = {}, {}
-    sep = os.sep
-    for pid, path, n in conn.execute(
-            """SELECT f.photo_id, ph.path, COUNT(*) FROM faces f INDEXED BY faces_cover
-               JOIN photos ph ON ph.id = f.photo_id
-               WHERE f.person_id IS NULL AND f.ignored = 0 GROUP BY f.photo_id"""):
-        d = path.rpartition(sep)[0]
-        dirs[pid] = d
-        counts[d] = counts.get(d, 0) + n
-    try:
-        conn.commit()
-    except Exception:
-        pass
-    return dirs, counts
+    return store.unnamed_dirs(conn)
+
+
+def _drop_progress(c, batch, sq, scan):
+    total, done = c.execute(f"""SELECT COUNT(*), TOTAL(CASE WHEN {sq} THEN 1 ELSE 0 END) FROM photos ph
+                                WHERE ph.dropped=? AND ph.error IS NULL""", (batch,)).fetchone()
+    groups, sugg = c.execute("""SELECT COUNT(DISTINCT CASE WHEN f.person_id IS NULL THEN f.cluster END),
+                                       TOTAL(CASE WHEN f.person_id IS NOT NULL AND f.confirmed=0 THEN 1 ELSE 0 END)
+                                FROM faces f JOIN photos ph ON ph.id=f.photo_id
+                                WHERE ph.dropped=? AND f.ignored=0""", (batch,)).fetchone()
+    nof, oth = c.execute(f"""SELECT TOTAL(CASE WHEN COALESCE(ph.is_other, 0)=0 AND ph.nfaces=0 THEN 1 ELSE 0 END),
+                                    TOTAL(CASE WHEN ph.is_other=1 THEN 1 ELSE 0 END)
+                             FROM photos ph WHERE ph.dropped=? AND ph.error IS NULL AND NOT {sq}""",
+                         (batch,)).fetchone()
+    return {"total": total, "sorted": int(done), "groups": groups, "suggestions": int(sugg),
+            "nofaces": int(nof), "others": int(oth), "scan": scan}
+
+
+def _drop_progress_text(p):
+    parts = []
+    if p["scan"]:
+        d, t, left = p["scan"]
+        parts.append(f"Scanning {d:,} / {t:,}" + (f" (about {_ago(left)} left)" if left else ""))
+    pct = 100 * p["sorted"] // p["total"] if p["total"] else 0
+    parts.append(f"Sorted {p['sorted']:,} of {p['total']:,} ({pct}%)")
+    left = [(p["groups"], "group", "groups", "to name"), (p["suggestions"], "suggestion", "suggestions", "to confirm"),
+            (p["nofaces"], "photo", "photos", "with no faces"), (p["others"], "other file", "other files", "")]
+    rest = [f"{n:,} {one if n == 1 else many}" + (f" {what}" if what else "") for n, one, many, what in left if n]
+    if rest:
+        parts.append("left: " + ", ".join(rest))
+    elif p["total"] and p["sorted"] >= p["total"]:
+        parts.append("all sorted - Done checking when you're happy")
+    return " · ".join(parts)

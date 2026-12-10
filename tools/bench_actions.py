@@ -18,7 +18,7 @@ def main(folder, only=None):
     bench_big._fresh(folder)
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     os.environ["FACESORT_NO_PROMPT"] = "1"
-    sys.setswitchinterval(0.002)                    # (as FaceSort sets it)
+    sys.setswitchinterval(float(os.environ.get("BENCH_SWITCH", "0.002")))   # (as FaceSort sets it)
     import stallwatch
     stallwatch.MIN_STALL = float(os.environ.get("BENCH_STALL", "0.06"))
     from PySide6.QtWidgets import QApplication, QDialog, QInputDialog, QMenu, QMessageBox
@@ -109,6 +109,8 @@ def main(folder, only=None):
         ("side lists: what they need (tree_ctx)", lambda: w.tree_ctx()),
         ("refresh everything", lambda: w.refresh_all()),
     ]
+    reps = int(os.environ.get("BENCH_REPEAT", "1"))
+    actions = [a for a in actions for _ in range(reps)]
     for label, fn in actions:
         if fn is None or (only and only not in label):
             continue

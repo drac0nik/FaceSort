@@ -629,11 +629,14 @@ class SettingsDialog(QDialog):
         outer.addWidget(bb)
         self.tabs.setCurrentIndex(int(settings.get("settings_tab", 0) or 0) % self.tabs.count())
         avail = self.screen().availableGeometry() if self.screen() else None
-        want = max(b.sizeHint().height() for _, b in pages.values())
-        h = want + 110
+        # (1.73) sized from the page that opens (and a sensible floor), not by laying out every page
+        # first - that was most of the time Settings took to open
+        cur = self.tabs.currentWidget()
+        hint = cur.sizeHint() if cur is not None else None
+        h = max(620, (hint.height() if hint else 0) + 110)
         if avail:
             h = min(h, int(avail.height() * 0.9))
-        self.resize(max(700, max(b.sizeHint().width() for _, b in pages.values()) + 50), h)
+        self.resize(max(820, (hint.width() if hint else 0) + 50), h)
 
     def set_known_label(self, people, samples):
         self.known_label.setText(

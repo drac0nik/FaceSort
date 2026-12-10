@@ -638,9 +638,11 @@ class JobsMixin:
                 else:
                     self._scan_eta = (done, total, (self._scan_eta or (0, 0, None))[2])
         if self._job == "scan" and done and done % 200 == 0:
-            self.refresh_stats()
+            self.refresh_stats_later()                     # (1.73: both read on a helper thread)
             if self.view and self.view[0] == "dropped":
-                self.subtitle.setText(self.drop_progress_text(self.view[1]))
+                view = tuple(self.view)
+                self.drop_progress_later(view[1], lambda text, view=view: self.subtitle.setText(text)
+                                         if tuple(self.view or ()) == view else None)
         if self._job == "scan" and done:
             self.update_engine_label()
 

@@ -9,7 +9,6 @@ window frozen, after each change). Now:
   a new or removed row, a row that moved. Rows that didn't change aren't touched at all, and rows
   stay where they are - the selection, what's open or closed and the scroll position simply stay.
 """
-import os
 import time
 
 ROLE_USER = 0x0100                 # Qt.UserRole
@@ -249,16 +248,8 @@ def _live_ident(it):
 # ---------------------------------------------------------------------------------- working it out
 def _unnamed(c):
     """{photo id: folder} for photos with unnamed faces, and unnamed faces per folder."""
-    dirs, counts = {}, {}
-    sep = os.sep
-    for pid, path, n in c.execute(
-            """SELECT f.photo_id, ph.path, COUNT(*) FROM faces f INDEXED BY faces_cover
-               JOIN photos ph ON ph.id = f.photo_id
-               WHERE f.person_id IS NULL AND f.ignored = 0 GROUP BY f.photo_id"""):
-        d = path.rpartition(sep)[0]
-        dirs[pid] = d
-        counts[d] = counts.get(d, 0) + n
-    return dirs, counts
+    import store
+    return store.unnamed_dirs(c)
 
 
 def build(c, ctx):

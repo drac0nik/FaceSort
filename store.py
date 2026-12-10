@@ -417,6 +417,10 @@ def connect(path=None):
     conn.execute("""CREATE TABLE IF NOT EXISTS drop_files(id INTEGER PRIMARY KEY, batch REAL, path TEXT UNIQUE,
                     kind TEXT, root TEXT)""")
     _vault_columns(conn)
+    try:                 # (1.73) a drop's photos (its progress is read during the scan)
+        conn.execute("CREATE INDEX IF NOT EXISTS photos_dropped ON photos(dropped) WHERE dropped IS NOT NULL")
+    except sqlite3.Error:
+        pass
     try:                 # (1.73) photos dropped with "remember the folder name": looked for after every change
         conn.execute("CREATE INDEX IF NOT EXISTS photos_drop_folder ON photos(id) WHERE drop_folder IS NOT NULL")
     except sqlite3.Error:
@@ -1875,6 +1879,21 @@ def unnamed_per_folder(conn, dirs=None):
         d = dirs.get(pid, "")
         out[d] = out.get(d, 0) + n
     return out
+
+
+def unnamed_dirs(conn):
+    """{photo id: folder} of the photos with unnamed faces, and unnamed faces per folder. (1.73) The
+    folder is cut out of the path by SQLite (rtrim of everything but the separators): done in Python, a
+    row at a time, it kept Python busy on a helper thread - and the window waiting for its turn."""
+    sep = os.sep
+    d = "substr(rtrim(ph.path, replace(ph.path, ?, '')), 1, length(rtrim(ph.path, replace(ph.path, ?, ''))) - 1)"
+    dirs = dict(conn.execute(
+        f"""SELECT f.photo_id, {d} FROM faces f INDEXED BY faces_cover JOIN photos ph ON ph.id = f.photo_id
+            WHERE f.person_id IS NULL AND f.ignored = 0 GROUP BY f.photo_id""", (sep, sep)).fetchall())
+    counts = dict(conn.execute(
+        f"""SELECT {d} AS dd, COUNT(*) FROM faces f INDEXED BY faces_cover JOIN photos ph ON ph.id = f.photo_id
+            WHERE f.person_id IS NULL AND f.ignored = 0 GROUP BY dd""", (sep, sep)).fetchall())
+    return dirs, counts
 
 
 @functools.lru_cache(maxsize=20000)

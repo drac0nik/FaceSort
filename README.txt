@@ -153,6 +153,16 @@ Import limit (toolbar)
   ready for the next batch. With a limit set, FaceSort doesn't import anything by
   itself when it starts.
 
+1.73.1
+Speed, round two (measured on a made-up library of 60,000 photos, 72,000 faces and 2,000 people).
+- During a scan, the counts at the bottom and a drop's progress line are read on a helper thread
+  (they were read on the window's thread every 200 photos: 0.3-1 s each time on a big library).
+- Unnamed faces per folder: worked out by the database instead of a Python loop (a busy helper thread
+  makes the window wait for Python's lock - the "stalls with nothing of FaceSort's" in the speed report),
+  and the first read happens off the window too.
+- Settings: sized from the page that opens instead of laying out every page first.
+- Drops: a drop's photos are indexed (its progress is read often).
+
 1.73.0
 Speed: the freezes in the speed report (speed.log) of 1.68-1.72, fixed.
 - Settings opens at once: it read your whole folder list again for every folder (up to 4.7 s).

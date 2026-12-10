@@ -25,6 +25,16 @@ def _read_ahead_and_rows(conn, questions, scope, ctx, progress=None, cancelled=l
         return answers
 
 
+def _stats_numbers(c):
+    """The counts at the bottom of the window."""
+    return (c.execute("SELECT COUNT(*) FROM photos WHERE error IS NULL AND COALESCE(is_other, 0)=0").fetchone()[0],
+            c.execute("SELECT COUNT(*) FROM photos WHERE error IS NULL AND is_other=1").fetchone()[0],
+            c.execute("SELECT COUNT(*) FROM faces WHERE ignored=0").fetchone()[0],
+            c.execute("SELECT COUNT(*) FROM faces WHERE person_id IS NOT NULL AND confirmed=1").fetchone()[0],
+            c.execute("SELECT COUNT(DISTINCT person_id) FROM faces WHERE person_id IS NOT NULL AND ignored=0").fetchone()[0],
+            c.execute("SELECT COUNT(*) FROM photos WHERE error IS NULL AND is_video=1").fetchone()[0])
+
+
 class ListsMixin:
     """Part of MainWindow (see facesort.py): the left-hand lists (People / Folders / Albums / Smart Groups)."""
 
@@ -295,13 +305,27 @@ class ListsMixin:
             k.setExpanded(expanded[id(k)])
 
     def refresh_stats(self):
-        c = self.conn
-        photos = c.execute("SELECT COUNT(*) FROM photos WHERE error IS NULL AND COALESCE(is_other, 0)=0").fetchone()[0]
-        others = c.execute("SELECT COUNT(*) FROM photos WHERE error IS NULL AND is_other=1").fetchone()[0]
-        faces = c.execute("SELECT COUNT(*) FROM faces WHERE ignored=0").fetchone()[0]
-        named = c.execute("SELECT COUNT(*) FROM faces WHERE person_id IS NOT NULL AND confirmed=1").fetchone()[0]
-        people = c.execute("SELECT COUNT(DISTINCT person_id) FROM faces WHERE person_id IS NOT NULL AND ignored=0").fetchone()[0]
-        vids = c.execute("SELECT COUNT(*) FROM photos WHERE error IS NULL AND is_video=1").fetchone()[0]
+        self._show_stats(_stats_numbers(self.conn))
+
+    def refresh_stats_later(self):
+        """(1.73) The counts at the bottom, read on a helper thread (during a scan they were read here
+        every 200 photos)."""
+        if os.environ.get("FACESORT_SYNC_LISTS") == "1":
+            return self.refresh_stats()
+        if getattr(self, "_stats_busy", False):
+            return
+        self._stats_busy = True
+        import bgread
+
+        def ask(c):
+            try:
+                return _stats_numbers(c)
+            finally:
+                self._stats_busy = False
+        bgread.ask(ask, lambda nums: None if getattr(self, "_closing", False) else self._show_stats(nums))
+
+    def _show_stats(self, nums):
+        photos, others, faces, named, people, vids = nums
         wait_n, wait_v = getattr(self, "waiting", (0, 0))
         self.stats_label.setText(f"{photos - vids:,} photos · " + (f"{vids:,} videos · " if vids else "")
                                  + (f"{others:,} other files · " if others else "")
