@@ -1536,6 +1536,11 @@ def main():
     except Exception as e:
         log(f"plugins: {e}")
     win = MainWindow()
+    try:                                      # (1.72) plugins change albums / smart groups through the window
+        import plugins_ui
+        plugins_ui.attach(win)
+    except Exception as e:
+        log(f"plugins: {e}")
     win.show()
     code = app.exec()
     import helpers

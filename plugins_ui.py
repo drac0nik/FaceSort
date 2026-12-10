@@ -12,7 +12,8 @@ import plugins
 WARNING = ("Plugins add edit filters and right-click commands written by other people. A plugin is a "
            "program: it can read, change or delete your files and send things over the internet, just "
            "like FaceSort itself. Only add plugins from people you trust.")
-STATUS = {"on": "On", "off": "Off", "error": "Failed - switched off", "invalid": "Can't be used"}
+STATUS = {"on": "On", "off": "Off", "error": "Failed - switched off", "invalid": "Can't be used",
+          "needs_ok": "Needs your OK (permissions)"}
 
 
 def _open(path):
@@ -25,6 +26,7 @@ class PluginsPage(QWidget):
         self.win = win
         self.allowed0 = bool(s.get("plugins_allowed"))
         self.off = set(s.get("plugins_off") or [])
+        self.grants = {k: list(v) for k, v in (s.get("plugins_grants") or {}).items()}
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 10, 14, 10)
         warn = QLabel(WARNING)
@@ -55,7 +57,7 @@ class PluginsPage(QWidget):
         lay.addWidget(self.detail)
         row = QHBoxLayout()
         for text, fn, tip in (("Install…", self.install, "A plugin shared as a .py file or a .zip"),
-                              ("Add sample plugins", self.samples, "Three small plugins to try or copy"),
+                              ("Add sample plugins", self.samples, "Small plugins to try or copy"),
                               ("Remove", self.remove, "Deletes the plugin's folder"),
                               ("Reload", self.reload, "Load the plugins again now (after changing one)")):
             b = QPushButton(text)
@@ -64,6 +66,10 @@ class PluginsPage(QWidget):
             row.addWidget(b)
             if text == "Remove":
                 self.remove_b = b
+        self.perm_b = QPushButton("Allow permissions…")
+        self.perm_b.setToolTip("What the picked plugin asks to be allowed to do (read your library, make albums ...)")
+        self.perm_b.clicked.connect(self.allow_permissions)
+        row.insertWidget(3, self.perm_b)
         row.addStretch()
         lay.addLayout(row)
         row = QHBoxLayout()
@@ -115,6 +121,8 @@ class PluginsPage(QWidget):
                 status_t = "On after Reload / OK"
             elif status == "on" and p.id in self.off:
                 status_t = "Off after Reload / OK"
+            elif status == "needs_ok" and set(p.permissions) <= set(self.grants.get(p.id, [])):
+                status_t = "On after Reload / OK"
             else:
                 status_t = STATUS.get(status, status)
             it = QTreeWidgetItem([p.name, p.version, p.author, ", ".join(adds), status_t])
@@ -124,6 +132,8 @@ class PluginsPage(QWidget):
                 it.setCheckState(0, Qt.Unchecked if p.id in self.off else Qt.Checked)
             if p.status in ("error", "invalid"):
                 it.setForeground(4, Qt.red)
+            elif status_t.startswith("Needs"):
+                it.setForeground(4, Qt.darkYellow)
             self.tree.addTopLevelItem(it)
             if p.id == cur_id:
                 self.tree.setCurrentItem(it)
@@ -153,11 +163,50 @@ class PluginsPage(QWidget):
         for a in p.actions:
             where = ", ".join({"photos": "photos", "person": "people", "folder": "folders"}[w] for w in a.on)
             lines.append(f"• Right-click on {where}: {a.name}" + (f" - {a.description}" if a.description else ""))
+        for g in p.groups:
+            lines.append(f"• Smart group: {g.name}" + (f" - {g.description}" if g.description else ""))
+        for e in p.entries:
+            lines.append(f"• Sidebar entry: {e.name}" + (f" - {e.description}" if e.description else ""))
+        if p.permissions:
+            import facesort_plugin
+            ok = set(self.grants.get(p.id, []))
+            lines.append("Permissions it asks for:")
+            for perm in p.permissions:
+                lines.append(f"   {'✓' if perm in ok else '✗'} {facesort_plugin.PERMISSIONS.get(perm, perm)}")
+            if not set(p.permissions) <= ok:
+                lines.append("   Press “Allow permissions…” to use it.")
         lines.append(f"{'File' if p.single else 'Folder'}: {p.path}")
         if p.error:
             lines.append("")
             lines.append("Problem: " + p.error)
         self.detail.setPlainText("\n".join(lines))
+
+    def allow_permissions(self):
+        """(1.72) OK (or take back) what the picked plugin asks to be allowed to do."""
+        import facesort_plugin
+        p = self._plugin(self.tree.currentItem())
+        if p is None:
+            return
+        if not p.permissions:
+            QMessageBox.information(self, "Permissions", f"“{p.name}” doesn't ask for any permissions.")
+            return
+        have = set(self.grants.get(p.id, []))
+        lines = "".join(f"<li>{facesort_plugin.PERMISSIONS[x]}</li>" for x in p.permissions)
+        box = QMessageBox(self)
+        box.setWindowTitle("Permissions")
+        box.setTextFormat(Qt.RichText)
+        box.setText(f"<b>{p.name}</b> {p.version}" + (f" by {p.author}" if p.author else "")
+                    + f" asks to be allowed to:<ul>{lines}</ul>"
+                    "Permissions decide what FaceSort gives the plugin. They aren't a lock: a plugin is a program "
+                    "and could still read your files directly - only allow plugins from people you trust.")
+        yes = box.addButton("Allow", QMessageBox.AcceptRole)
+        no = box.addButton("Don't allow" if have else "Cancel", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is yes:
+            self.grants[p.id] = list(p.permissions)
+        elif box.clickedButton() is no and have:
+            self.grants.pop(p.id, None)
+        self.fill()
 
     def _item_changed(self, it, col):
         if col != 0:
@@ -240,6 +289,7 @@ class PluginsPage(QWidget):
     def save_to(self, s):
         s["plugins_allowed"] = self.allow.isChecked()
         s["plugins_off"] = sorted(self.off)
+        s["plugins_grants"] = {k: sorted(v) for k, v in self.grants.items()}
 
 
 # ------------------------------------------------------------------ right-click menus
@@ -355,3 +405,31 @@ def run(win, a, what, ident=None):
             text = "Stopped."
         br.done.emit(ok, text)
     threading.Thread(target=work, daemon=True, name=f"plugin {a.id}").start()
+
+
+def run_entry(win, eid):
+    """(1.72) A plugin's sidebar entry was clicked: run its command (on this thread)."""
+    e = plugins.find("entry", eid)
+    if e is None:
+        return
+    library, albums = plugins._grants(e.plugin)
+    ctx = plugins.Ctx(kind="sidebar", name="", photos=[], paths=[], library=library, albums=albums,
+                      plugin_dir=e.plugin.folder, data_dir=plugins.plugin_data_dir(e.plugin.id), window=win,
+                      message=lambda text: win.statusBar().showMessage(str(text), 8000),
+                      log=lambda text: plugins._log(f"[{e.plugin.id}] {text}"),
+                      files_changed=lambda: QTimer.singleShot(0, lambda: None if win.busy() else
+                                                              win.start_scan(check_only=True)),
+                      progress=lambda d, t, text="": None, cancelled=lambda: False)
+    ok, text = plugins.run_action(e, ctx)
+    if text:
+        (QMessageBox.information if ok else QMessageBox.warning)(win, e.name, text)
+    if not ok and e.plugin.status == "error" and hasattr(win, "plugins_reloaded"):
+        win.plugins_reloaded()
+
+
+def attach(win):
+    """(1.72) Called once the window exists: plugins' album changes and smart groups go through it."""
+    import plugin_library
+    plugins.host = win
+    plugin_library._Invoker.install()
+    QTimer.singleShot(3000, lambda: plugin_library.refresh_groups(win))

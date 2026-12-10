@@ -629,6 +629,13 @@ class GalleryMixin:
             if not k:
                 return
             view = k
+        if view[0] == "plugin_entry":              # (1.72) a plugin's sidebar entry: runs its command
+            t.blockSignals(True)
+            t.clearSelection()
+            t.blockSignals(False)
+            import plugins_ui
+            QTimer.singleShot(0, lambda e=view[1]: plugins_ui.run_entry(self, e))
+            return
         if view != self.view:
             self.view = view
             gf = getattr(self, "gallery_filter", None)
@@ -915,6 +922,17 @@ class GalleryMixin:
                                      "(FaceSort learns from both)." if sugg else ""))
             self.set_buttons([("Add all suggested", lambda aid=ident: self.add_album_suggestions(aid), True)]
                              if sugg else [])
+        elif kind == "plugin_group":         # (1.72) a plugin's smart group
+            import plugin_library
+            import plugins
+            g = plugins.find("group", ident)
+            ids = plugin_library.group_photo_ids(c, ident)
+            rows = self.photo_rows(set(ids), limit=50000)
+            self.title.setText(f"{g.name if g else 'Plugin group'}")
+            self.subtitle.setText(f"{len(rows):,} photo{'s' if len(rows) != 1 else ''}"
+                                  + (f" · from the plugin “{g.plugin.name}”" + (f" · {g.description}" if g.description else "")
+                                     if g else " · its plugin isn't loaded"))
+            self.set_buttons([])
         elif kind == "smart":                # 1.48: a saved filter
             import smart
             name, f = smart.get(c, ident)

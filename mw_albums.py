@@ -666,6 +666,11 @@ class AlbumsMixin:
             m.addAction("Choose which to make…", self.choose_smart_suggestions)
             m.addAction("New smart album…", lambda: self.new_smart_album())
             return m
+        if key[0] in ("plugin_root", "plugin_group", "plugin_entry"):       # (1.72)
+            import plugin_library
+            m.addAction("Work out the plugin groups again", lambda: plugin_library.refresh_groups(self))
+            m.addAction("Settings > Plugins…", self.open_settings)
+            return m
         if key[0] in ("person", "category", "group"):
             self.select_item(it)
         c = self.conn

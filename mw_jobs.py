@@ -442,6 +442,15 @@ class JobsMixin:
         self.looks_worker.failed.connect(lambda tb: log(tb))
         self.looks_worker.start_background(self.settings)
 
+    def _plugin_groups_after_scan(self):
+        try:
+            import plugin_library
+            import plugins
+            if plugins.groups():
+                plugin_library.refresh_groups(self)
+        except Exception:
+            pass
+
     def start_collages(self):
         """(1.69) Collages: check the photos with two or more faces that haven't been checked (in the
         background), then tag the repeats of people already named on them, and work out suggestions
@@ -702,6 +711,7 @@ class JobsMixin:
             QTimer.singleShot(4000, self.start_content)        # what's in the new photos
             QTimer.singleShot(5000, self.start_looks)          # (1.67) hair & retouching of the new faces
             QTimer.singleShot(4000, self.start_collages)       # (1.69) new photos with several faces
+            QTimer.singleShot(6000, self._plugin_groups_after_scan)   # (1.72) plugins' smart groups
         nxt = getattr(self, "_after_dupes", None)
         if name == "dupes" and nxt:
             self._after_dupes = None

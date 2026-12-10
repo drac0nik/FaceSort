@@ -1,10 +1,14 @@
 WRITING A FACESORT PLUGIN
 =========================
-(plugin API 1 - FaceSort 1.68 and later)
+(plugin API 2 - FaceSort 1.72 and later. API 1 plugins, from 1.68, keep working unchanged.)
 
 A plugin adds things to FaceSort without changing FaceSort itself:
   - edit filters: new looks in the photo editor's "Plugin filters" section
   - commands: new entries in the right-click menu (Plugins submenu) for photos, people and folders
+  - (API 2) smart groups: lists of photos it works out, under Plugins in the Smart groups list
+  - (API 2) sidebar entries: entries under Plugins in the Smart groups list that run a command
+  - (API 2) and, with your OK, it can read the library (people, photos, faces and their face
+    fingerprints, albums, folders) and make albums - see 11. PERMISSIONS
 
 Plugins are written in Python 3. FaceSort carries its own Python, so nothing needs installing.
 
@@ -76,14 +80,17 @@ Two things, and only two.
       "version"      Text, like "1.2". Shown, not checked.
       "author"       Shown.
       "description"  One or two sentences: what it adds.
-      "api"          The plugin API version you wrote it for: 1. A FaceSort older than that
-                     refuses the plugin with a message to update, instead of failing oddly.
+      "api"          The plugin API version you wrote it for: 1, or 2 if it uses anything from
+                     sections 11-14. A FaceSort older than that refuses the plugin with a
+                     message to update, instead of failing oddly.
+      "permissions"  (API 2, only if needed) a list of what it asks to be allowed:
+                     ["read_library", "albums", "smart_groups", "sidebar"] - see 11.
 
     (Instead of the PLUGIN block, a folder plugin may have a plugin.json file with the same
     keys, plus "main": the Python file to run if it isn't plugin.py.)
 
-(2) At least one function marked with @edit_filter or @action (below). A plugin that adds
-    nothing is reported as a problem.
+(2) At least one function marked with @edit_filter, @action, @smart_group or @sidebar_entry
+    (below). A plugin that adds nothing is reported as a problem.
 
 Everything else is up to you.
 
@@ -164,6 +171,8 @@ ctx gives you:
                       <data folder>\plugin_data\<id>\  (made for you, kept across updates)
   ctx.window          the FaceSort window, to use as the parent of a dialog
                       (None when background=True)
+  ctx.library         (API 2, "read_library") the library, read only - see 12. None without it.
+  ctx.albums          (API 2, "albums") make albums and fill them - see 13. None without it.
   ctx.message(text)   shows text in the status bar for a few seconds
   ctx.log(text)       writes "[your id] text" to FaceSort's log (Settings > Plugins > Open log)
   ctx.files_changed() call it when you changed, added, moved or deleted files: FaceSort checks
@@ -209,7 +218,7 @@ FaceSort - Settings > Plugins shows it at the bottom). Libraries with compiled p
 version and 64-bit Windows.
 
 Don't import FaceSort's own modules (store, engine, gallery ...): they change between versions
-without notice. Only facesort_plugin is kept stable.
+without notice. Only facesort_plugin, ctx.library and ctx.albums are kept stable.
 
 
 7. TRYING, FIXING AND RELOADING
@@ -243,6 +252,138 @@ people you trust, and read a plugin's code if you can - it's plain text.
 
 10. API VERSIONS
 ----------------
-facesort_plugin.API_VERSION is 1. It goes up only when something changes in a way that could
-break existing plugins; new features are added without changing it. Put the version you wrote
-for in "api" - FaceSort refuses plugins that need a newer API than it has.
+facesort_plugin.API_VERSION is 2 (FaceSort 1.72). Version 2 added permissions, ctx.library,
+ctx.albums, smart groups and sidebar entries; everything from version 1 works as before. Put the
+version you wrote for in "api" - FaceSort refuses plugins that need a newer API than it has.
+
+
+11. PERMISSIONS (API 2)
+-----------------------
+Some things a plugin can do need your OK first. The plugin lists them in its PLUGIN block:
+
+    "permissions": ["read_library", "albums", "smart_groups", "sidebar"],
+
+  read_library   ctx.library: read people, photos, faces (with face fingerprints), albums,
+                 folders and tags. Needed to compare faces or photos itself.
+  albums         ctx.albums: make albums, add photos to them, take photos out.
+  smart_groups   @smart_group: add lists of photos to the Smart groups list. Also gives the
+                 group's function ctx.library (it has to read the library to work anything out).
+  sidebar        @sidebar_entry: add entries to the Smart groups list that run a command.
+
+Ask only for what the plugin really uses.
+
+How the OK works:
+  - A plugin that asks for permissions you haven't OK'd doesn't load. Settings > Plugins shows it
+    as "Needs your OK (permissions)". Pick it, press "Allow permissions…", read the list, press
+    Allow, then Reload (or OK).
+  - "Allow permissions…" on a plugin you've allowed lets you take the OK back ("Don't allow").
+  - If a new version of the plugin asks for more, it stops loading until you OK the new list.
+  - A plugin that uses @smart_group or @sidebar_entry without listing "smart_groups" / "sidebar"
+    fails while loading, with a message saying which permission it forgot.
+
+What permissions are, and aren't:
+  Permissions decide what FaceSort's plugin API gives a plugin. They are NOT a lock. A plugin is
+  a Python program with the same rights as FaceSort: it could open files or the library itself.
+  Permissions make what a well-behaved plugin does visible and keep honest plugins within what
+  you agreed to - they don't protect you from a plugin written to do harm. Only add plugins
+  from people you trust (and read the code if you can - it's plain text).
+
+
+12. READING THE LIBRARY: ctx.library (permission "read_library")
+-----------------------------------------------------------------
+Read only: it uses its own connection to the library, which can't write. Every method returns
+plain Python - lists of dicts - safe to keep and use on any thread. Photos in a locked vault are
+always left out, as everywhere in FaceSort.
+
+  ctx.library.people()
+      [{"id", "name", "folder", "photos"}] - everyone you've named. folder: the FaceSort folder
+      they're placed in (or None); photos: how many photos they're confirmed or tagged on.
+
+  ctx.library.photos(ids=None, person=None, folder=None, album=None, limit=None)
+      [{"id", "path", "taken", "width", "height", "size", "video", "people"}]
+      All photos (by path), or only some:
+        ids=[...]          these photo ids (in that order)
+        person=            a person's id or name: photos they're confirmed or tagged on
+        folder=            a FaceSort folder id: photos placed in it
+        album=             an album id or name
+        limit=             at most this many
+      taken: unix time (seconds) or None; size: bytes; people: names confirmed or tagged on it.
+
+  ctx.library.faces(photo_ids=None, person=None, confirmed=None, fingerprints=False)
+      [{"id", "photo_id", "box", "person", "person_id", "confirmed", "clarity"}]
+        box:        (x, y, w, h) as fractions (0-1) of the photo
+        person:     the name, only if confirmed (else None) - suggestions aren't confirmed
+        clarity:    0 (blurry) .. 1 (sharp), or None
+      Filters: photo_ids=[...], person= (id or name), confirmed=True / False.
+      fingerprints=True adds "fingerprint": the face's fingerprint, a numpy float32 vector of unit
+      length. The likeness of two faces is simply  fp1 @ fp2  (1 = the same picture; the same
+      person usually well above different people - the numbers depend on the face model).
+      Only faces from the library's current face model are given, so they can be compared.
+
+  ctx.library.fingerprints(person)
+      All the confirmed fingerprints of one person (id or name) as one numpy array (a row each).
+
+  ctx.library.model
+      The face model the fingerprints come from ("sface", "arcface" ...).
+
+  ctx.library.albums()       [{"id", "name", "photos"}]
+  ctx.library.folders()      [{"id", "name", "parent_id", "person"}]   FaceSort's folders (your
+                             save layout); person: whose own folder it's in, or None
+
+  Comparing faces yourself - a sketch (see the "Find unnamed look-alikes" sample):
+      mine = ctx.library.fingerprints("Ann")                     # her confirmed faces
+      others = ctx.library.faces(confirmed=False, fingerprints=True)
+      E = np.stack([f["fingerprint"] for f in others])
+      score = np.sort(E @ mine.T, axis=1)[:, -3:].mean(axis=1)   # mean of the 3 best matches
+  Judge "close" against how alike her own faces are (mine @ mine.T), not a fixed number.
+
+  Big libraries: faces(fingerprints=True) on 100,000 faces is about 50 MB and a second or two -
+  fine in a background command or a smart group, too slow for a quick command. Filter first
+  (person=, photo_ids=) when you can.
+
+  There's no raw SQL: the library's tables change between versions, and the methods above keep
+  locked-vault photos out. Ask for what's missing and it can be added (without a new API
+  version).
+
+
+13. MAKING ALBUMS: ctx.albums (permission "albums")
+---------------------------------------------------
+  ctx.albums.list()                    [{"id", "name", "photos"}]
+  ctx.albums.create(name)              makes the album (or finds the one with that name) -> id
+  ctx.albums.add(album, photo_ids)     adds photos; album = id, or a name (made if it isn't
+                                       there). Returns how many weren't in it yet.
+  ctx.albums.remove(album, photo_ids)  takes photos out (album = id or name)
+
+Changes are made on the window's thread as if you'd made them: they're in History (Undo works)
+and the Albums list updates straight away. Safe to call from a background command too (it waits
+for the window). Albums never move or change files. Photo ids come from ctx.photos,
+ctx.library.photos() or ctx.library.faces().
+
+
+14. SMART GROUPS AND SIDEBAR ENTRIES
+------------------------------------
+Both appear under a "Plugins" heading at the bottom of the Smart groups list.
+
+  @smart_group(name, description="")            permission "smart_groups"
+  def my_group(ctx):
+      return [photo ids]          (or the dicts from ctx.library)
+
+  The group shows its count; click it to see the photos (sorted and filtered like any group).
+  The function runs on a background thread - when plugins load, after every scan, and when you
+  right-click Plugins > "Work out the plugin groups again". ctx has: library, plugin_dir,
+  data_dir, log. Keep it to a few seconds; no windows. If it fails, its plugin is switched off
+  and the error shown in Settings > Plugins, as with any failure. Photos that are gone, or in a
+  locked vault, are left out of the count and the list.
+
+  @sidebar_entry(name, description="")          permission "sidebar"
+  def my_entry(ctx):
+      return "optional message"
+
+  Clicking the entry runs the function on the window's thread (it may open a dialog with
+  ctx.window as the parent); the list you were looking at stays. ctx is like a command's, with
+  kind "sidebar" and no photos (paths and photos are empty); ctx.library / ctx.albums are there
+  when those permissions are OK'd too.
+
+  Example: the "Sample: Library tools" plugin (Settings > Plugins > Add sample plugins) has two
+  smart groups (crowded photos, big files), two commands (make an album, find unnamed
+  look-alikes) and a sidebar entry (library summary).

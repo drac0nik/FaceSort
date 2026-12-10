@@ -830,7 +830,7 @@ class SettingsMixin:
             self.conn.executemany("DELETE FROM photos WHERE path=?", [(f,) for f in gone_files])
             self.conn.commit()
         self.settings = new
-        if any(new.get(k) != old.get(k) for k in ("plugins_allowed", "plugins_off")):   # (1.68)
+        if any(new.get(k) != old.get(k) for k in ("plugins_allowed", "plugins_off", "plugins_grants")):   # (1.68)
             QTimer.singleShot(0, self.reload_plugins)
         self.a_scan_videos.setVisible(new.get("video_mode", "after") == "separate")
         store.save_settings(new)
@@ -1017,4 +1017,9 @@ class SettingsMixin:
         bad = [p for p in plugins.all_plugins() if p.status == "error"]
         msg = f"Plugins: {len(on)} on" + (f", {len(bad)} failed (see Settings > Plugins)" if bad else "")
         self.statusBar().showMessage(msg, 8000)
+        try:                                         # (1.72) their smart groups, worked out again
+            import plugin_library
+            plugin_library.refresh_groups(self)
+        except Exception:
+            pass
 

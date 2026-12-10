@@ -708,12 +708,42 @@ def build(c, ctx):
         sort_other(sec, S.get("other_sort", "default"))
         sec.setExpanded(True)
         made[key] = sec
+    # (1.72) what plugins add: their smart groups (with counts) and entries that run a command
+    plug = None
+    try:
+        import plugins
+        import plugin_library
+        pg, pe = plugins.groups(), plugins.entries()
+        if pg or pe:
+            counts = plugin_library.group_counts(c)
+            plug = Row(["Plugins"])
+            plug.setFlags(F_ENABLED)
+            plug.bold = True
+            plug.setData(0, ROLE_USER, ("plugin_root", None))
+            plug.setToolTip(0, "Smart groups and commands added by your plugins (Settings > Plugins) · "
+                               "right-click to work the groups out again")
+            for g in pg:
+                it = Row([f"{g.name}   {counts.get(g.id, 0)}"])
+                it.setIcon(0, app_icon("sparkle"))
+                it.setData(0, ROLE_USER, ("plugin_group", g.id))
+                it.setToolTip(0, (g.description + "\n\n" if g.description else "") + f"From the plugin “{g.plugin.name}”")
+                plug.addChild(it)
+            for e in pe:
+                it = Row([e.name])
+                it.setIcon(0, app_icon("wand"))
+                it.setData(0, ROLE_USER, ("plugin_entry", e.id))
+                it.setToolTip(0, (e.description + "\n\n" if e.description else "") +
+                              f"Click to run it · from the plugin “{e.plugin.name}”")
+                plug.addChild(it)
+            plug.setExpanded(True)
+    except Exception:
+        plug = None
     home = Row(["Overview"])
     home.setIcon(0, app_icon("sparkle"))
     home.setData(0, ROLE_USER, ("smart_home", None))
     home.setToolTip(0, "All the smart groups at a glance - open one to work through it")
     tops[3] = [home] + [made[k] for k in ("needs",) if k in made] + groups_sec + \
-        [made[k] for k in ("faces", "photos", "health") if k in made]
+        [made[k] for k in ("faces", "photos", "health") if k in made] + ([plug] if plug is not None else [])
     return tops
 
 

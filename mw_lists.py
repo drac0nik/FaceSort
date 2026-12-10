@@ -324,6 +324,9 @@ class ListsMixin:
                 return bool(c.execute("SELECT 1 FROM albums WHERE id=?", (ident,)).fetchone())
             if kind == "smart":
                 return bool(c.execute("SELECT 1 FROM smart_albums WHERE id=?", (ident,)).fetchone())
+            if kind == "plugin_group":                     # (1.72)
+                import plugins
+                return plugins.find("group", ident) is not None
             if kind == "dropped":
                 return bool(c.execute("SELECT 1 FROM drop_batches WHERE batch=?", (ident,)).fetchone())
         except Exception:

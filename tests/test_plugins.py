@@ -83,7 +83,7 @@ def test_failing_plugins_are_switched_off(root):
     write(os.path.join(root, "empty.py"), "x = 1\n", id="t-empty")
     found = plugins.load_all({"plugins_allowed": True}, root=root)
     assert found["t-boom"].status == "error" and "nope" in found["t-boom"].error
-    assert found["t-empty"].status == "error" and "no filters or actions" in found["t-empty"].error
+    assert found["t-empty"].status == "error" and "added no filters" in found["t-empty"].error
 
 
 def test_filters_in_the_editor_math(root):
@@ -179,9 +179,10 @@ def test_install_py_and_zip_and_remove(root, tmp_path):
 def test_samples_load_and_work(root, monkeypatch):
     monkeypatch.setattr(plugins, "samples_dir", lambda: os.path.join(HERE, "sample_plugins"))
     added = plugins.add_samples(root)
-    assert set(added) == {"duotone.py", "file_lists.py", "checksums"}
+    assert set(added) == {"duotone.py", "file_lists.py", "checksums", "library_tools.py"}
     assert plugins.add_samples(root) == []                       # never over a copy that's there
     found = plugins.load_all({"plugins_allowed": True}, root=root)
+    assert found.pop("sample-library-tools").status == "needs_ok"      # (1.72: asks for permissions)
     assert all(p.status == "on" for p in found.values()), [p.error for p in found.values()]
     img = (np.random.default_rng(0).random((90, 120, 3)) * 255).astype(np.uint8)
     for f in plugins.filters():
@@ -259,7 +260,7 @@ def remember(ctx):
     it.setCheckState(0, plugins_ui.Qt.Unchecked)
     s = {}
     page.save_to(s)
-    assert s == {"plugins_allowed": True, "plugins_off": ["t-menu"]}
+    assert s == {"plugins_allowed": True, "plugins_off": ["t-menu"], "plugins_grants": {}}
     page.allow.setChecked(False)
     page.save_to(s)
     assert s["plugins_allowed"] is False

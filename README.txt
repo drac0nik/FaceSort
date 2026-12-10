@@ -153,6 +153,25 @@ Import limit (toolbar)
   ready for the next batch. With a limit set, FaceSort doesn't import anything by
   itself when it starts.
 
+1.72.0
+Plugins can read the library, make albums, and add smart groups and sidebar entries (plugin API 2).
+- Permissions: a plugin lists what it wants to be allowed - read the library, make albums, add smart
+  groups, add sidebar entries - and doesn't load until you OK that list in Settings > Plugins ("Allow
+  permissions…"; the same button takes the OK back). A new version asking for more needs your OK again.
+- Reading the library (read_library): people, photos, faces with their face fingerprints (so a plugin
+  can compare faces itself), albums and folders - read only, through a connection that can't write.
+  Photos in a locked vault are always left out.
+- Albums (albums): make albums, add photos, take them out - in History, so Undo works.
+- Smart groups (smart_groups): lists of photos a plugin works out, under a new "Plugins" heading in
+  the Smart groups list, with counts. Worked out again after every scan (or right-click > Work out
+  the plugin groups again).
+- Sidebar entries (sidebar): entries under Plugins that run one of the plugin's commands when clicked.
+- Permissions decide what FaceSort gives a plugin; they aren't a lock (a plugin is still a program).
+- New sample: "Library tools" - smart groups for crowded photos and big files, "Make an album from
+  these…", "Find unnamed look-alikes" (compares fingerprints) and a library summary entry.
+- PLUGINS.txt (Settings > Plugins > How to write a plugin) has the new sections 11-14. Plugins
+  written for 1.68-1.71 keep working unchanged.
+
 1.71.0
 Quicker tattoo and jewelry search.
 - Only the area around the people is read, where the people finder has found people (a tattoo is on

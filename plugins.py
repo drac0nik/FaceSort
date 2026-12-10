@@ -83,6 +83,18 @@ class Action:
         self.id = f"{plugin.id}:{key}"
 
 
+class Group:
+    """(1.72) A smart group a plugin works out."""
+
+    def __init__(self, plugin, key, name, description, fn):
+        self.plugin, self.key, self.name, self.description, self.fn = plugin, key, name, description, fn
+        self.id = f"{plugin.id}:{key}"
+
+
+class Entry(Group):
+    """(1.72) A sidebar entry that runs a plugin's command."""
+
+
 class Plugin:
     """One plugin folder. status: "off", "on", "error" (failed; .error has why) or "invalid"."""
 
@@ -97,11 +109,33 @@ class Plugin:
         self.version = str(meta.get("version", ""))
         self.author = meta.get("author", "")
         self.description = meta.get("description", "")
+        perms = meta.get("permissions") or []
+        self.permissions = sorted({str(x) for x in perms}) if isinstance(perms, (list, tuple)) else []
+        bad = [x for x in self.permissions if x not in api.PERMISSIONS]
+        if bad and not problem:
+            problem = f"asks for permissions FaceSort doesn't know: {', '.join(bad)} (update FaceSort?)"
         self.status = "invalid" if problem else "off"
         self.error = problem
         self.filters = []
         self.actions = []
+        self.groups = []                       # (1.72) smart groups
+        self.entries = []                      # (1.72) sidebar entries
         self.module = None
+
+    def has(self, perm):
+        return perm in self.permissions
+
+    def _need(self, perm, what):
+        if perm not in self.permissions:
+            raise api.PluginError(f"it adds {what}, which needs \"{perm}\" in its PLUGIN block's \"permissions\"")
+
+    def add_group(self, key, name, description, fn):
+        self._need("smart_groups", "a smart group")
+        self.groups.append(Group(self, key, name, description, fn))
+
+    def add_entry(self, key, name, description, fn):
+        self._need("sidebar", "a sidebar entry")
+        self.entries.append(Entry(self, key, name, description, fn))
 
     def add_filter(self, key, name, params, description, fn):
         self.filters.append(Filter(self, key, name, params, description, fn))
@@ -215,7 +249,7 @@ def load_one(p):
         if os.path.isdir(extra) and extra not in sys.path:
             sys.path.insert(0, extra)
             added.append(extra)
-    p.filters, p.actions = [], []
+    p.filters, p.actions, p.groups, p.entries = [], [], [], []
     try:
         spec = importlib.util.spec_from_file_location(modname, main)
         mod = importlib.util.module_from_spec(spec)
@@ -225,10 +259,10 @@ def load_one(p):
             spec.loader.exec_module(mod)
         finally:
             api._loading = None
-        if not p.filters and not p.actions:
-            raise api.PluginError("it loaded, but added no filters or actions")
+        if not (p.filters or p.actions or p.groups or p.entries):
+            raise api.PluginError("it loaded, but added no filters, commands, smart groups or sidebar entries")
     except Exception as e:
-        p.filters, p.actions = [], []
+        p.filters, p.actions, p.groups, p.entries = [], [], [], []
         sys.modules.pop(modname, None)
         for extra in added:
             try:
@@ -252,10 +286,14 @@ def load_all(settings, safe=False, root=None):
         off = set(settings.get("plugins_off") or [])
         allowed = bool(settings.get("plugins_allowed")) and not safe
         t0 = time.time()
+        grants = settings.get("plugins_grants") or {}
         for p in found.values():
             if p.status == "invalid":
                 continue
             if allowed and p.id not in off:
+                if not set(p.permissions) <= set(grants.get(p.id) or []):
+                    p.status = "needs_ok"          # (1.72) asks for permissions you haven't OK'd (yet)
+                    continue
                 load_one(p)
         _plugins.clear()
         _plugins.update(found)
@@ -283,6 +321,27 @@ def filter_by_id(fid):
             if f.id == fid:
                 return f
     return None
+
+
+def groups():
+    with _lock:
+        return [g for p in _plugins.values() if p.status == "on" for g in p.groups]
+
+
+def entries():
+    with _lock:
+        return [e for p in _plugins.values() if p.status == "on" for e in p.entries]
+
+
+def find(kind, oid):
+    """A loaded plugin's group / entry / action by id (None if it's gone)."""
+    pool = {"group": groups, "entry": entries}.get(kind)
+    if pool is None:
+        with _lock:
+            pool_list = [a for p in _plugins.values() if p.status == "on" for a in p.actions]
+    else:
+        pool_list = pool()
+    return next((x for x in pool_list if x.id == oid), None)
 
 
 def actions(where):
@@ -343,9 +402,22 @@ _install_hook()
 
 
 # ------------------------------------------------------------------ actions
+host = None              # (1.72) the main window, for what plugins change (set by the window)
+
+
+def _grants(plugin):
+    """(1.72) ctx.library / ctx.albums for a plugin, when it has those permissions (else None)."""
+    import plugin_library
+    lib = plugin_library.Library(plugin.id) if plugin.has("read_library") or plugin.has("smart_groups") else None
+    alb = plugin_library.Albums(plugin.id, host) if plugin.has("albums") else None
+    return lib, alb
+
+
 def make_action_ctx(a, kind, name, photos, window=None, message=None, files_changed=None,
                     progress=None, cancelled=None):
+    library, albums = _grants(a.plugin)
     return Ctx(kind=kind, name=name or "", photos=photos, paths=[p["path"] for p in photos],
+               library=library, albums=albums,
                plugin_dir=a.plugin.folder, data_dir=plugin_data_dir(a.plugin.id), window=window,
                message=message or (lambda text: None), log=lambda text, _a=a: _log(f"[{_a.plugin.id}] {text}"),
                files_changed=files_changed or (lambda: None),

@@ -11,9 +11,20 @@
         ...                     # ctx.paths: the files right-clicked (or the person's / folder's files)
 
 API_VERSION is raised only when something a plugin relies on changes in a way that breaks it;
-additions keep the number."""
+additions keep the number. (2, in 1.72: permissions, ctx.library, ctx.albums, smart groups and
+sidebar entries. A plugin using them says "api": 2.)"""
 
-API_VERSION = 1
+API_VERSION = 2
+
+# (1.72) what a plugin can ask to be allowed (its PLUGIN block's "permissions"); you OK them in
+# Settings > Plugins before the plugin loads
+PERMISSIONS = {
+    "read_library": "Read your library: people, photos, faces (with their face fingerprints), albums, folders "
+                    "and tags",
+    "albums": "Make albums and add photos to them or take photos out",
+    "smart_groups": "Add its own smart groups (lists of photos it works out) to the Smart groups list",
+    "sidebar": "Add entries to the Smart groups list that run one of its commands when clicked",
+}
 
 # filled while a plugin's file runs (by plugins.load_one), so the decorators know whose it is
 _loading = None
@@ -92,6 +103,30 @@ def edit_filter(name, params=(), description=""):
         if len(set(keys)) != len(keys):
             raise ValueError(f"edit_filter {name!r}: two controls share a key")
         p.add_filter(fn.__name__, name, list(params), description, fn)
+        return fn
+    return wrap
+
+
+def smart_group(name, description=""):
+    """(1.72, permission "smart_groups") Adds a smart group: a list of photos the plugin works out,
+    shown under Plugins in the Smart groups list with its count. Open it to see the photos.
+
+    The function is called as fn(ctx) and returns the photos: an iterable of photo ids (or of the
+    dicts ctx.library gives). It runs on a background thread when plugins load, after a scan, and
+    when you right-click Plugins > Refresh. ctx.library is there with "read_library".
+    Keep it reasonably quick (seconds): it runs again whenever the library changes."""
+    def wrap(fn):
+        _owner().add_group(fn.__name__, name, description, fn)
+        return fn
+    return wrap
+
+
+def sidebar_entry(name, description=""):
+    """(1.72, permission "sidebar") Adds an entry under Plugins in the Smart groups list that runs
+    fn(ctx) when you click it - on the window's thread, so it may open a dialog (ctx.window).
+    ctx.kind is "sidebar"; ctx.paths and ctx.photos are empty. Return a text to show it."""
+    def wrap(fn):
+        _owner().add_entry(fn.__name__, name, description, fn)
         return fn
     return wrap
 
